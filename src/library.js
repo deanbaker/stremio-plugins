@@ -18,7 +18,12 @@ async function fetchLibrary(authKey) {
     // Keep only what we use, so the cached copy stays small.
     .map(({ _id, name, type, poster, posterShape, _ctime, state }) => ({
       _id, name, type, poster, posterShape, _ctime,
-      state: { lastWatched: state?.lastWatched },
+      state: {
+        lastWatched: state?.lastWatched,
+        timesWatched: state?.timesWatched || 0,
+        flaggedWatched: state?.flaggedWatched || 0, // "mark as watched"
+        overallTimeWatched: state?.overallTimeWatched || 0,
+      },
     }));
 }
 
@@ -48,3 +53,8 @@ export async function getLibrary(authKey) {
 const toTime = (v) => (typeof v === 'number' ? v : Date.parse(v) || 0);
 export const addedAt = (item) => toTime(item._ctime);
 export const lastWatchedAt = (item) => toTime(item.state?.lastWatched) || 0;
+
+// Watched to the end (or marked as watched) at least once.
+export const isFinished = (item) => item.state?.timesWatched > 0 || item.state?.flaggedWatched > 0;
+// Played at all, even a few minutes, or finished.
+export const isStarted = (item) => isFinished(item) || item.state?.overallTimeWatched > 0;

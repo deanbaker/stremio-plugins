@@ -3,6 +3,7 @@
 
 import { getLibrary, addedAt, lastWatchedAt } from '../library.js';
 import { enrich } from '../meta.js';
+import { page } from '../previews.js';
 
 export const id = 'genres';
 
@@ -21,7 +22,6 @@ export const SORTS = {
   rating: 'Highest IMDb rating',
 };
 const TYPES = ['movie', 'series'];
-const PAGE = 100;
 const OTHER = 'Other'; // items Cinemeta has no genres for
 const PREFIX = 'lbg.'; // catalog ids this module owns
 
@@ -55,6 +55,7 @@ export function catalogs({ genres: cfg }) {
         type,
         id: `${PREFIX}all`,
         name: 'My Library',
+        rank: 0, // first: the whole library, before smart rows and the genre breakdown
         extra: [
           { name: 'genre', options: [...GENRES, OTHER], isRequired: false },
           { name: 'skip' },
@@ -63,7 +64,7 @@ export function catalogs({ genres: cfg }) {
     }
     const rows = cfg.other ? [...cfg.genres, OTHER] : cfg.genres;
     for (const genre of rows) {
-      out.push({ type, id: `${PREFIX}${slug(genre)}`, name: `${cfg.prefix}${genre}`, extra: [{ name: 'skip' }] });
+      out.push({ type, id: `${PREFIX}${slug(genre)}`, name: `${cfg.prefix}${genre}`, extra: [{ name: 'skip' }], rank: 2 });
     }
   }
   return out;
@@ -96,19 +97,6 @@ function matchesGenre(entry, genre) {
   return genres.includes(genre);
 }
 
-function toMetaPreview({ item, meta }) {
-  return {
-    id: item._id,
-    type: item.type,
-    name: item.name,
-    poster: item.poster || meta?.poster || `https://images.metahub.space/poster/medium/${item._id}/img`,
-    posterShape: item.posterShape || 'poster',
-    genres: meta?.genres,
-    releaseInfo: meta?.releaseInfo || undefined,
-    imdbRating: meta?.imdbRating ? meta.imdbRating.toFixed(1) : undefined,
-  };
-}
-
 // Returns { metas, partial } — partial means some genre lookups weren't done yet.
 export async function getCatalog({ authKey, genres: cfg }, type, catalogId, extra = {}) {
   if (!cfg.types.includes(type)) return { metas: [], partial: false };
@@ -118,12 +106,7 @@ export async function getCatalog({ authKey, genres: cfg }, type, catalogId, extr
   const library = (await getLibrary(authKey)).filter((i) => i.type === type);
   const { entries, pending } = await enrich(library);
 
-  const skip = Math.max(0, parseInt(extra.skip, 10) || 0);
-  const metas = entries
-    .filter((e) => matchesGenre(e, genre))
-    .sort(sorters[cfg.sort])
-    .slice(skip, skip + PAGE)
-    .map(toMetaPreview);
+  const metas = page(entries.filter((e) => matchesGenre(e, genre)).sort(sorters[cfg.sort]), extra);
   return { metas, partial: pending > 0 };
 }
 

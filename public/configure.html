@@ -77,7 +77,7 @@
 <main>
   <header>
     <h1>Library Toolbox</h1>
-    <p>A bundle of Stremio tools with one install link: your library as <b>genre rows</b> on the Board, and a tool to <b>reorder your addons</b>.</p>
+    <p>A bundle of Stremio tools with one install link: your library as <b>smart rows</b> and <b>genre rows</b> on the Board, and a tool to <b>reorder your addons</b>.</p>
   </header>
 
   <section>
@@ -106,6 +106,7 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab" type="button" role="tab" data-tab="genres" aria-selected="true">Library by Genre</button>
+    <button class="tab" type="button" role="tab" data-tab="smart" aria-selected="false">Smart rows</button>
     <button class="tab" type="button" role="tab" data-tab="order" aria-selected="false">Addon order</button>
   </nav>
 
@@ -144,6 +145,14 @@
       </div>
     </div>
     <p class="hint">With prefix “My ”, a row is called “My Sci-Fi – Movie”.</p>
+  </section>
+  </div>
+
+  <div id="tab-smart" role="tabpanel" hidden>
+  <section>
+    <h2>Smart rows</h2>
+    <p class="hint" style="margin-top:0">Rows built from your library and what you’ve watched. They appear on the Board after <b>My Library</b> and before your genre rows, for each type picked on the Library by Genre tab.</p>
+    <div id="smartRows"></div>
   </section>
   </div>
 
@@ -193,6 +202,7 @@ const b64url = {
 
 // State: ordered genre list, selected set, counts from the last scan.
 const G = BOOT.genres; // Library by Genre module's data
+let smartSelected = new Set(BOOT.smart.defaults);
 const needsCode = !!BOOT.access?.required;
 $('accessBox').hidden = !needsCode;
 const accessCode = () => (needsCode ? $('accessCode').value.trim() : undefined);
@@ -206,6 +216,7 @@ if (seg.length === 2 && seg[1] === 'configure') {
   try {
     const c = b64url.dec(seg[0]);
     $('authKey').value = c.k || '';
+    if (Array.isArray(c.r)) smartSelected = new Set(c.r);
     $('accessCode').value = c.c || '';
     if (Array.isArray(c.g)) {
       selected = new Set(c.g);
@@ -253,7 +264,7 @@ function types() {
 function update() {
   const k = $('authKey').value.trim();
   const ready = k && (!needsCode || accessCode()) && types().length &&
-    (selected.size || $('browse').checked || $('other').checked);
+    (selected.size || smartSelected.size || $('browse').checked || $('other').checked);
   if (!ready) {
     $('installUrl').value = '';
     $('copy').disabled = true;
@@ -264,7 +275,8 @@ function update() {
     return;
   }
   const cfg = { k, t: types(), g: order.filter((g) => selected.has(g)), s: $('sort').value,
-    p: $('prefix').value, a: $('browse').checked, o: $('other').checked, ...(needsCode && { c: accessCode() }) };
+    p: $('prefix').value, a: $('browse').checked, o: $('other').checked,
+    r: BOOT.smart.rows.map((r) => r.id).filter((id) => smartSelected.has(id)), ...(needsCode && { c: accessCode() }) };
   const url = `${location.origin}/${b64url.enc(cfg)}/manifest.json`;
   $('installUrl').value = url;
   $('copy').disabled = false;
@@ -336,6 +348,24 @@ $('scan').onclick = async () => {
     $('scan').disabled = false;
   }
 };
+
+// ---- smart rows ----
+function renderSmart() {
+  const box = $('smartRows');
+  box.textContent = '';
+  for (const row of BOOT.smart.rows) {
+    const label = document.createElement('label');
+    label.className = 'check';
+    const input = Object.assign(document.createElement('input'), { type: 'checkbox', checked: smartSelected.has(row.id) });
+    input.onchange = () => { input.checked ? smartSelected.add(row.id) : smartSelected.delete(row.id); update(); };
+    const text = document.createElement('span');
+    text.append(Object.assign(document.createElement('b'), { textContent: row.name }), document.createElement('br'),
+      Object.assign(document.createElement('span'), { className: 'hint', textContent: row.description }));
+    label.append(input, text);
+    box.append(label);
+  }
+}
+renderSmart();
 
 // ---- tabs ----
 document.querySelectorAll('[data-tab]').forEach((t) => t.onclick = () => {

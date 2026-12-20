@@ -3,6 +3,7 @@
 One addon, one install link, several tools:
 
 - **Library by Genre** shows your Stremio library as genre rows on the Board, the same way the home screen groups popular titles. For example: "Sci-Fi – Movie", "Comedy – Series", "Horror – Movie".
+- **Smart rows** builds rows from your library and what you've watched: Not watched yet, Top rated (not watched yet), Today's picks, Recently added, Worth a rewatch, and a By decade browser in Discover.
 - **Addon order** reorders the addons on your Stremio account. That order controls the order of rows on the Board and of catalogs in Discover.
 
 More tools can be added as modules (see [Adding a module](#adding-a-module)).
@@ -14,6 +15,19 @@ More tools can be added as modules (see [Adding a module](#adding-a-module)).
 - Each genre you pick becomes its own catalog, and Stremio shows every catalog as its own row on the Board.
 - An optional **My Library** catalog has a genre dropdown, so you can browse in Discover.
 - Each row can be sorted by recently added, recently watched, title, year, or IMDb rating.
+
+## Smart rows
+
+| Row | What's in it |
+|---|---|
+| Not watched yet | Titles you haven't started, newest additions first |
+| Top rated, not watched yet | Titles you haven't started, highest IMDb rating first |
+| Today's picks | 20 titles you haven't started, reshuffled every day (UTC) |
+| Recently added | Your whole library, newest additions first |
+| Worth a rewatch | Titles you've finished, rated 7.5+ on IMDb, not watched for over a year |
+| By decade | A Discover menu (2020s … 1950s, Older), not a row on the Board |
+
+"Started" means Stremio recorded any playback; "finished" means watched to the end or marked as watched. Choose rows on the **Smart rows** tab. On the Board, each type shows My Library first, then the smart rows, then your genre rows. Install URLs from before smart rows existed get the first three rows and By decade when reinstalled.
 
 ## Addon order
 
@@ -85,12 +99,12 @@ A module is a file in `src/modules/` that exports any of the following:
 |---|---|
 | `id` | Short name. Its settings and settings-page data are stored under this key. |
 | `parseConfig(raw)` | Reads its settings from the config in the install URL. |
-| `catalogs(cfg)` | Catalogs it adds to the manifest. |
+| `catalogs(cfg)` | Catalogs it adds to the manifest. Give each a `rank` (0 My Library, 1 smart rows, 2 genre rows) to set its place within its type. |
 | `ownsCatalog(id)`, `getCatalog(cfg, type, id, extra)` | Serves those catalogs. |
 | `routes` | `{ 'POST /api/...': (body, { origin }) => result }` for its part of the settings page. `body.authKey` is always present. |
 | `boot` | Data its part of the settings page needs. |
 
-List it in `MODULES` in [src/bundle.js](src/bundle.js), then add a tab for it in [public/configure.html](public/configure.html). See [src/modules/genres.js](src/modules/genres.js) for a module that adds catalogs, and [src/modules/addon-order.js](src/modules/addon-order.js) for one that only uses the settings page.
+List it in `MODULES` in [src/bundle.js](src/bundle.js), then add a tab for it in [public/configure.html](public/configure.html). See [src/modules/genres.js](src/modules/genres.js) or [src/modules/smart.js](src/modules/smart.js) for modules that add catalogs, and [src/modules/addon-order.js](src/modules/addon-order.js) for one that only uses the settings page.
 
 ## Privacy
 

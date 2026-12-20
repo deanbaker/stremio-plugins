@@ -9,11 +9,17 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 
 const LIB = [
-  { _id: 'tt0133093', name: 'The Matrix', type: 'movie', _ctime: '2024-01-01T00:00:00Z', state: {} },
+  // Finished long ago: a rewatch candidate.
+  { _id: 'tt0133093', name: 'The Matrix', type: 'movie', _ctime: '2024-01-01T00:00:00Z',
+    state: { timesWatched: 1, lastWatched: '2022-05-01T00:00:00Z', overallTimeWatched: 8160000 } },
   { _id: 'tt0816692', name: 'Interstellar', type: 'movie', _ctime: '2024-03-01T00:00:00Z', state: {} },
   { _id: 'tt0107048', name: 'Groundhog Day', type: 'movie', _ctime: '2024-02-01T00:00:00Z', state: {} },
-  { _id: 'tt0081505', name: 'The Shining', type: 'movie', _ctime: '2023-01-01T00:00:00Z', state: {} },
-  { _id: 'tt0903747', name: 'Breaking Bad', type: 'series', _ctime: '2024-01-05T00:00:00Z', state: {} },
+  // Marked as watched just now: finished, but too recent to rewatch.
+  { _id: 'tt0081505', name: 'The Shining', type: 'movie', _ctime: '2023-01-01T00:00:00Z',
+    state: { flaggedWatched: 1, lastWatched: new Date().toISOString() } },
+  // Partway through: started, so not in "not watched yet".
+  { _id: 'tt0903747', name: 'Breaking Bad', type: 'series', _ctime: '2024-01-05T00:00:00Z',
+    state: { overallTimeWatched: 5400000, lastWatched: '2024-06-01T00:00:00Z' } },
   { _id: 'tt0386676', name: 'The Office', type: 'series', _ctime: '2024-01-06T00:00:00Z', state: {} },
   { _id: 'tt9999999', name: 'Removed one', type: 'movie', removed: true },
   { _id: 'tt0110912', name: 'Temp one', type: 'movie', temp: true },
@@ -116,10 +122,14 @@ try {
   const cfg = enc({ k: 'good-key', t: ['movie', 'series'], g: ['Sci-Fi', 'Comedy', 'Horror'], s: 'added', p: 'My ', a: true });
   const m = await get(`/${cfg}/manifest.json`);
   console.log('catalogs:', m.catalogs.map((c) => `${c.type}/${c.id} "${c.name}"`).join(', '));
-  assert.equal(m.catalogs.length, 8);
-  // My Library first, then the genre rows, for each type
-  assert.deepEqual(m.catalogs.slice(0, 4).map((c) => c.name), ['My Library', 'My Sci-Fi', 'My Comedy', 'My Horror']);
-  assert.deepEqual(m.catalogs.map((c) => c.type), ['movie', 'movie', 'movie', 'movie', 'series', 'series', 'series', 'series']);
+  assert.equal(m.catalogs.length, 16);
+  // For each type: My Library, then the smart rows (default set), then the genre rows
+  const rowsFor = (type) => m.catalogs.filter((c) => c.type === type).map((c) => c.name);
+  const expected = ['My Library', 'Not watched yet', 'Top rated, not watched yet', 'Today’s picks', 'By decade', 'My Sci-Fi', 'My Comedy', 'My Horror'];
+  assert.deepEqual(rowsFor('movie'), expected);
+  assert.deepEqual(rowsFor('series'), expected);
+  assert.deepEqual(m.catalogs.map((c) => c.type), [...Array(8).fill('movie'), ...Array(8).fill('series')]);
+  assert.ok(!m.catalogs.some((c) => 'rank' in c), 'internal rank must not reach Stremio');
 
   // Genre row, sorted by recently added
   const scifi = await get(`/${cfg}/catalog/movie/lbg.sci-fi.json`);
@@ -139,6 +149,25 @@ try {
   assert.equal(page2.metas.length, 0);
 
   // Series + rating sort
+  // ---- Smart rows ----
+  const smartCfg = enc({ k: 'good-key', g: [], r: ['unwatched', 'toprated', 'picks', 'recent', 'rewatch', 'decade'] });
+  const names = async (p) => (await get(`/${smartCfg}/catalog/${p}.json`)).metas.map((x) => x.name);
+  const realMovies = (list) => list.filter((n) => !n.startsWith('Filler'));
+  assert.deepEqual(realMovies(await names('movie/smart.unwatched')), ['Interstellar', 'Groundhog Day']);
+  assert.deepEqual(await names('series/smart.unwatched'), ['The Office']);
+  assert.deepEqual(await names('movie/smart.toprated'), ['Interstellar', 'Groundhog Day']); // 8.7 then 8.0; no rating = left out
+  assert.deepEqual(await names('movie/smart.rewatch'), ['The Matrix']);
+  assert.deepEqual(await names('movie/smart.recent').then(realMovies), ['Interstellar', 'Groundhog Day', 'The Matrix', 'The Shining']);
+  assert.deepEqual(await names('movie/smart.decade/genre=1990s'), ['The Matrix', 'Groundhog Day']);
+  assert.deepEqual(await names('movie/smart.decade/genre=1980s'), ['The Shining']);
+  const picks = await names('movie/smart.picks');
+  assert.deepEqual(await names('movie/smart.picks'), picks, 'picks stay the same within a day');
+  assert.equal(picks.length, Math.min(20, 2 + FILLER));
+  assert.ok(!picks.includes('The Matrix') && !picks.includes('The Shining'), 'picks are only unstarted titles');
+  // A row that isn't switched on in the config returns nothing.
+  assert.equal((await get(`/${enc({ k: 'good-key', r: ['picks'] })}/catalog/movie/smart.rewatch.json`)).metas.length, 0);
+  console.log('smart rows: not watched yet, top rated, picks, recent, rewatch, decade');
+
   const cfg2 = enc({ k: 'good-key', g: ['Comedy'], s: 'rating' });
   const sc = await get(`/${cfg2}/catalog/series/lbg.comedy.json`);
   console.log('Comedy series:', sc.metas.map((x) => `${x.name} (${x.imdbRating})`));
