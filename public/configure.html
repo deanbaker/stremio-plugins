@@ -34,6 +34,7 @@
   button:disabled { opacity: .5; cursor: default; }
   details { margin-top: 10px; color: var(--muted); }
   details summary { cursor: pointer; color: var(--accent-2); }
+  a { color: var(--accent-2); }
   details ol { padding-left: 20px; }
   code { background: #0b0a14; border: 1px solid var(--line); padding: 2px 6px; border-radius: 6px; font-size: 13px; color: #e4dcff; word-break: break-all; }
   .status { margin-top: 10px; min-height: 22px; color: var(--muted); }
@@ -107,6 +108,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab" type="button" role="tab" data-tab="genres" aria-selected="true">Library by Genre</button>
     <button class="tab" type="button" role="tab" data-tab="smart" aria-selected="false">Smart rows</button>
+    <button class="tab" type="button" role="tab" data-tab="recs" aria-selected="false">Recommendations</button>
     <button class="tab" type="button" role="tab" data-tab="order" aria-selected="false">Addon order</button>
   </nav>
 
@@ -156,6 +158,39 @@
   </section>
   </div>
 
+  <div id="tab-recs" role="tabpanel" hidden>
+  <section>
+    <h2>Recommended for you</h2>
+    <p class="hint" style="margin-top:0">A row of titles that aren’t in your library yet, recommended by TMDB for the 5 things you’ve watched most recently. Titles that more of your recent watches lead to come first. One row per type (the types picked on the Library by Genre tab), up to 40 titles.</p>
+    <p class="hint">It’s a <b>separate addon</b> with its own install link, so you can put it anywhere in your addon list, such as at the very top of the Board, above your other addons.</p>
+    <div id="recsOn" hidden>
+      <div class="row" style="margin-top:12px">
+        <button id="recsPrepare" type="button">Get recommendations ready</button>
+        <span class="status" id="recsStatus" style="margin:0"></span>
+      </div>
+      <p class="hint">Optional: the row also fills in by itself the first few times Stremio loads it. <b>Scan my library</b> does this too.</p>
+
+      <h2 style="margin-top:22px">Install Recommendations</h2>
+      <label class="field" for="recsInstallUrl">Recommendations addon URL</label>
+      <div class="row">
+        <input class="grow" id="recsInstallUrl" type="text" readonly placeholder="Add your auth key first">
+        <button class="ghost" id="recsCopy" type="button" disabled>Copy</button>
+        <a class="btn" id="recsInstall" href="#" aria-disabled="true">Install</a>
+      </div>
+      <p class="hint" id="recsInstallHint"></p>
+      <p class="hint">Stremio adds new addons at the bottom of the list. To show recommendations first, open the <b>Addon order</b> tab, move <b>Recommendations</b> to the top, and save.</p>
+      <div class="warn">This URL contains your auth key: treat it like a password and don’t share it.</div>
+    </div>
+    <div id="recsOff" hidden>
+      <p class="status bad" style="margin-top:14px">Not switched on yet: this server has no TMDB API key.</p>
+      <ol class="hint" style="line-height:1.7">
+        <li>Create a free account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, then request an API key under <b>Settings → API</b> (free for personal use).</li>
+        <li>Whoever runs this server adds it with <code>npx wrangler secret put TMDB_API_KEY</code>, then reloads this page.</li>
+      </ol>
+    </div>
+  </section>
+  </div>
+
   <div id="tab-order" role="tabpanel" hidden>
   <section>
     <h2>Addon order</h2>
@@ -174,7 +209,7 @@
   </section>
   </div>
 
-  <section>
+  <section id="mainInstall">
     <h2>Install the toolbox</h2>
     <label class="field" for="installUrl">Your addon URL</label>
     <div class="row">
@@ -185,6 +220,7 @@
     <p class="hint" id="installHint"></p>
     <div class="warn">This URL contains your auth key — treat it like a password and don’t share it. To change Library by Genre settings later, open the toolbox in Stremio and press <b>Configure</b>, then install the new URL. The addon order tool doesn’t need installing.</div>
   </section>
+  <p class="hint" id="tmdbNote" hidden style="text-align:center;margin-top:24px">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
 </main>
 
 <script>
@@ -203,6 +239,11 @@ const b64url = {
 // State: ordered genre list, selected set, counts from the last scan.
 const G = BOOT.genres; // Library by Genre module's data
 let smartSelected = new Set(BOOT.smart.defaults);
+const recsAvailable = !!BOOT.recs?.available;
+$('recsOn').hidden = !recsAvailable;
+$('recsOff').hidden = recsAvailable;
+$('tmdbNote').hidden = !recsAvailable;
+const recsWanted = () => recsAvailable;
 const needsCode = !!BOOT.access?.required;
 $('accessBox').hidden = !needsCode;
 const accessCode = () => (needsCode ? $('accessCode').value.trim() : undefined);
@@ -210,9 +251,10 @@ let order = [...G.genres];
 let selected = new Set(G.defaults);
 let counts = null;
 
-// Prefill from /<config>/configure (Stremio's Configure button).
+// Prefill from /<config>/configure, or /<config>/recs/configure (Stremio's Configure button).
 const seg = location.pathname.split('/').filter(Boolean);
-if (seg.length === 2 && seg[1] === 'configure') {
+const fromRecs = seg.length === 3 && seg[1] === 'recs' && seg[2] === 'configure';
+if ((seg.length === 2 && seg[1] === 'configure') || fromRecs) {
   try {
     const c = b64url.dec(seg[0]);
     $('authKey').value = c.k || '';
@@ -265,6 +307,7 @@ function update() {
   const k = $('authKey').value.trim();
   const ready = k && (!needsCode || accessCode()) && types().length &&
     (selected.size || smartSelected.size || $('browse').checked || $('other').checked);
+  updateRecsInstall();
   if (!ready) {
     $('installUrl').value = '';
     $('copy').disabled = true;
@@ -282,8 +325,11 @@ function update() {
   $('copy').disabled = false;
   $('install').removeAttribute('aria-disabled');
   $('install').href = url.replace(/^https?:/, 'stremio:');
-  const local = /^(127\.|localhost|\[::1\])/.test(location.hostname);
-  $('installHint').textContent = local
+  $('installHint').textContent = howToInstall();
+}
+
+function howToInstall() {
+  return /^(127\.|localhost|\[::1\])/.test(location.hostname)
     ? 'Running locally: copy the URL, then in Stremio go to Add-ons and paste it into the search box. (The Install button may not work for http:// addresses.)'
     : 'Click Install to open Stremio, or copy the URL and paste it into the Add-ons search box.';
 }
@@ -308,6 +354,32 @@ $('copy').onclick = async () => {
   setTimeout(() => ($('copy').textContent = 'Copy'), 1500);
 };
 $('install').addEventListener('click', (e) => { if ($('install').getAttribute('aria-disabled')) e.preventDefault(); });
+
+// The Recommendations addon has its own URL: same key and access code, at /<config>/recs/.
+function updateRecsInstall() {
+  const k = $('authKey').value.trim();
+  const ready = recsAvailable && k && (!needsCode || accessCode()) && types().length;
+  $('recsCopy').disabled = !ready;
+  if (!ready) {
+    $('recsInstallUrl').value = '';
+    $('recsInstall').setAttribute('aria-disabled', 'true');
+    $('recsInstall').href = '#';
+    $('recsInstallHint').textContent = !k ? 'Add your auth key at the top.'
+      : needsCode && !accessCode() ? 'Add the access code at the top.' : 'Pick at least one type on the Library by Genre tab.';
+    return;
+  }
+  const url = `${location.origin}/${b64url.enc({ k, t: types(), ...(needsCode && { c: accessCode() }) })}/recs/manifest.json`;
+  $('recsInstallUrl').value = url;
+  $('recsInstall').removeAttribute('aria-disabled');
+  $('recsInstall').href = url.replace(/^https?:/, 'stremio:');
+  $('recsInstallHint').textContent = howToInstall();
+}
+$('recsCopy').onclick = async () => {
+  await navigator.clipboard.writeText($('recsInstallUrl').value);
+  $('recsCopy').textContent = 'Copied';
+  setTimeout(() => ($('recsCopy').textContent = 'Copy'), 1500);
+};
+$('recsInstall').addEventListener('click', (e) => { if ($('recsInstall').getAttribute('aria-disabled')) e.preventDefault(); });
 
 $('scan').onclick = async () => {
   const status = $('scanStatus');
@@ -341,11 +413,46 @@ $('scan').onclick = async () => {
       (data.other ? ` ${data.other} have no genre info.` : '') +
       (data.pending ? ` Couldn't look up ${data.pending} yet; they'll be retried when Stremio loads your rows.` : '') +
       ' Selected your 12 biggest genres; adjust below.';
+    if (recsWanted()) {
+      const summary = status.textContent;
+      status.textContent = `${summary} Getting recommendations ready…`;
+      status.textContent = `${summary} ${await prepareRecs(authKey)}`;
+    }
   } catch (err) {
     status.className = 'status bad';
     status.textContent = err.message;
   } finally {
     $('scan').disabled = false;
+  }
+};
+
+// ---- recommendations ----
+// Each call does a limited number of TMDB lookups; repeat until everything's cached.
+async function prepareRecs(authKey) {
+  let recs = { pending: true };
+  for (let round = 0; recs.pending && round < 30; round++) {
+    const res = await fetch('/api/recommendations', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ authKey, accessCode: accessCode(), types: types() }) });
+    recs = await res.json();
+    if (!res.ok) throw new Error(recs.error || `Error ${res.status}`);
+  }
+  return `${recs.count} recommendations ready.` + (recs.pending ? ' More will fill in as you use Stremio.' : '');
+}
+$('recsPrepare').onclick = async () => {
+  const status = $('recsStatus');
+  const authKey = $('authKey').value.trim();
+  if (!authKey) { status.className = 'status bad'; status.textContent = 'Paste your auth key first.'; return; }
+  $('recsPrepare').disabled = true;
+  status.className = 'status';
+  status.textContent = 'Asking TMDB… (can take a few seconds the first time)';
+  try {
+    status.textContent = await prepareRecs(authKey);
+    status.className = 'status ok';
+  } catch (err) {
+    status.className = 'status bad';
+    status.textContent = err.message;
+  } finally {
+    $('recsPrepare').disabled = false;
   }
 };
 
@@ -368,12 +475,16 @@ function renderSmart() {
 renderSmart();
 
 // ---- tabs ----
-document.querySelectorAll('[data-tab]').forEach((t) => t.onclick = () => {
+function selectTab(name) {
   document.querySelectorAll('[data-tab]').forEach((x) => {
-    x.setAttribute('aria-selected', String(x === t));
-    $(`tab-${x.dataset.tab}`).hidden = x !== t;
+    x.setAttribute('aria-selected', String(x.dataset.tab === name));
+    $(`tab-${x.dataset.tab}`).hidden = x.dataset.tab !== name;
   });
-});
+  // The Recommendations tab has its own install link; the toolbox's would only confuse there.
+  $('mainInstall').hidden = name === 'recs';
+}
+document.querySelectorAll('[data-tab]').forEach((t) => t.onclick = () => selectTab(t.dataset.tab));
+if (fromRecs) selectTab('recs');
 
 // ---- addon order ----
 let addons = [];        // current (possibly unsaved) order
@@ -422,7 +533,7 @@ function renderAddons() {
       icon = Object.assign(document.createElement('span'), { className: 'ph', textContent: a.name[0] || '?' });
     }
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = a.name; nm.title = a.description || a.url;
-    if (a.self) nm.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'This toolbox' }));
+    if (a.self) nm.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'Library Toolbox' }));
     if (a.protected) nm.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'Built-in' }));
     const up = Object.assign(document.createElement('button'), { type: 'button', className: 'mv', textContent: '↑', title: 'Move up' });
     const down = Object.assign(document.createElement('button'), { type: 'button', className: 'mv', textContent: '↓', title: 'Move down' });

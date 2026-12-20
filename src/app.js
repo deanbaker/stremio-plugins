@@ -5,9 +5,10 @@
 //   GET  /manifest.json                  unconfigured manifest (tells Stremio to configure first)
 //   GET  /:config/manifest.json          your manifest: one catalog per genre
 //   GET  /:config/catalog/:type/:id[/:extra].json
+//   GET  [/:config]/:addon/...           the same for a separate addon (e.g. /recs), see bundle.js
 //   POST /api/...                        settings-page calls, one set per module (see src/modules)
 
-import { baseManifest, buildManifest, decodeConfig, getCatalog, routes, boot } from './bundle.js';
+import { ADDONS, baseManifest, buildManifest, decodeConfig, getCatalog, routes, boot } from './bundle.js';
 import { AuthError, HttpError } from './errors.js';
 import { accessAllowed, accessRequired } from './access.js';
 
@@ -32,6 +33,13 @@ const redact = (p) => p.replace(/^\/[A-Za-z0-9_-]{20,}(?=\/)/, '/<config>');
 
 const ACCESS_DENIED = 'This toolbox needs an access code. Enter it on the settings page, then reinstall.';
 
+// Path segment for each separate addon, e.g. "recs". The main addon has none.
+const SUB = Object.keys(ADDONS).filter((k) => k !== 'main').join('|');
+const BASE_RE = new RegExp(`^/(${SUB})/manifest\\.json$`);
+const CONFIGURE_RE = new RegExp(`^/[^/]+(?:/(?:${SUB}))?/configure$|^/(?:${SUB})/configure$`);
+const MANIFEST_RE = new RegExp(`^/([^/]+)(?:/(${SUB}))?/manifest\\.json$`);
+const CATALOG_RE = new RegExp(`^/([^/]+)(?:/(${SUB}))?/catalog/([^/]+)/([^/]+?)(?:/([^/]+))?\\.json$`);
+
 export function createApp({ configureHtml }) {
   const page = configureHtml.replace('/*__BOOT__*/null',
     JSON.stringify({ ...boot, access: { required: accessRequired() } }));
@@ -42,9 +50,10 @@ export function createApp({ configureHtml }) {
 
     if (p === '/') return Response.redirect(new URL('/configure', request.url).toString(), 302);
 
-    if (p === '/configure' || /^\/[^/]+\/configure$/.test(p)) return html(page);
+    if (p === '/configure' || CONFIGURE_RE.test(p)) return html(page);
 
     if (p === '/manifest.json') return json(baseManifest());
+    if ((m = p.match(BASE_RE))) return json(baseManifest(m[1]));
 
     const handler = routes.get(`${request.method} ${p}`);
     if (handler) {
@@ -55,20 +64,20 @@ export function createApp({ configureHtml }) {
       return json(await handler(body, { origin: new URL(request.url).origin }));
     }
 
-    if ((m = p.match(/^\/([^/]+)\/manifest\.json$/))) {
+    if ((m = p.match(MANIFEST_RE))) {
       const cfg = decodeConfig(m[1]);
       if (!cfg) return json({ error: 'Invalid config in URL — reconfigure the addon.' }, 400);
       if (!accessAllowed(cfg.accessCode)) return json({ error: ACCESS_DENIED }, 403);
-      return json(buildManifest(cfg), 200, { 'cache-control': 'no-cache' });
+      return json(buildManifest(cfg, m[2] || 'main'), 200, { 'cache-control': 'no-cache' });
     }
 
-    if ((m = p.match(/^\/([^/]+)\/catalog\/([^/]+)\/([^/]+?)(?:\/([^/]+))?\.json$/))) {
-      const [, cfgStr, type, id, extraStr] = m;
+    if ((m = p.match(CATALOG_RE))) {
+      const [, cfgStr, addon, type, id, extraStr] = m;
       const cfg = decodeConfig(cfgStr);
       if (!cfg) return json({ metas: [] }, 400);
       if (!accessAllowed(cfg.accessCode)) return json({ metas: [], error: ACCESS_DENIED }, 403);
       const extra = extraStr ? Object.fromEntries(new URLSearchParams(extraStr)) : {};
-      const { metas, partial } = await getCatalog(cfg, type, id, extra);
+      const { metas, partial } = await getCatalog(cfg, type, id, extra, addon || 'main');
       // While genres are still being looked up, ask Stremio to come back soon.
       const maxAge = partial ? 30 : 300;
       return json({ metas, cacheMaxAge: maxAge, staleRevalidate: maxAge }, 200,

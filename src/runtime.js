@@ -10,6 +10,9 @@ export const runtime = {
   maxFetchesPerRequest: Infinity,
   // Longest a catalog request waits for genre lookups before answering with what it has.
   catalogWaitMs: 8000,
+  // TMDB, for recommendations. Without a key the recommendations row is hidden.
+  tmdbApi: 'https://api.themoviedb.org/3',
+  tmdbKey: null,
   // If set, requests must carry this code (see access.js).
   accessCode: null,
   // Where looked-up genres are kept: { load(): Promise<object>, save(entries): Promise<void> }.

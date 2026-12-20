@@ -39,13 +39,60 @@ let setCalls = 0;
 let stubCalls = 0; // every request that reached the fake Stremio API
 const CODE = 'test-code'; // the access code the server under test requires
 
+// Fake TMDB: what it recommends for the titles the fake library has watched.
+let tmdbCalls = 0;
+const TMDB = {
+  find: { tt0133093: { movie: 603 }, tt0081505: { movie: 694 }, tt0903747: { tv: 1396 } },
+  recs: {
+    'movie/603': [[27205, 'Inception'], [157336, 'Interstellar'], [2666, 'Dark City']], // from The Matrix
+    'movie/694': [[27205, 'Inception'], [1091, 'The Thing']],                           // from The Shining
+    'tv/1396': [[60059, 'Better Call Saul']],                                            // from Breaking Bad
+  },
+  imdb: { 'movie/27205': 'tt1375666', 'movie/157336': 'tt0816692', 'movie/2666': 'tt0118929', 'movie/1091': 'tt0084787', 'tv/60059': 'tt3032476' },
+};
+// A second account ("big-key"): 5 finished films, each with 10 recommendations of its own.
+// Cold, that's 5 + 5 + 50 = 60 TMDB calls: more than one Worker request may make.
+const BIG_LIB = [];
+for (let i = 0; i < 5; i++) {
+  const tt = `tt50000${i}0`;
+  BIG_LIB.push({ _id: tt, name: `Seed ${i}`, type: 'movie', _ctime: '2024-01-01T00:00:00Z',
+    state: { timesWatched: 1, lastWatched: `2024-0${i + 1}-01T00:00:00Z` } });
+  TMDB.find[tt] = { movie: 9000 + i };
+  TMDB.recs[`movie/${9000 + i}`] = Array.from({ length: 10 }, (_, j) => [10000 + i * 10 + j, `Rec ${i}-${j}`]);
+  for (let j = 0; j < 10; j++) TMDB.imdb[`movie/${10000 + i * 10 + j}`] = `tt60${i}${j}000`;
+}
+
+function fakeTmdb(url, res) {
+  tmdbCalls++;
+  const u = new URL(url, 'http://x');
+  if (TMDB.badKey || u.searchParams.get('api_key') !== 'test-tmdb') { res.statusCode = 401; return res.end('{}'); }
+  let m;
+  if ((m = u.pathname.match(/^\/3\/find\/(tt\d+)$/))) {
+    const hit = TMDB.find[m[1]] || {};
+    return res.end(JSON.stringify({ movie_results: hit.movie ? [{ id: hit.movie }] : [], tv_results: hit.tv ? [{ id: hit.tv }] : [] }));
+  }
+  if ((m = u.pathname.match(/^\/3\/(movie|tv)\/(\d+)\/recommendations$/))) {
+    const list = TMDB.recs[`${m[1]}/${m[2]}`] || [];
+    return res.end(JSON.stringify({ results: list.map(([id, title]) => ({ id, title, name: title, release_date: '2000-01-01', poster_path: `/${id}.jpg` })) }));
+  }
+  if ((m = u.pathname.match(/^\/3\/(movie|tv)\/(\d+)\/external_ids$/))) {
+    return res.end(JSON.stringify({ imdb_id: TMDB.imdb[`${m[1]}/${m[2]}`] || null }));
+  }
+  res.statusCode = 404;
+  res.end('{}');
+}
+
 const stub = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
+    if (req.url.startsWith('/3/')) return fakeTmdb(req.url, res);
     stubCalls++;
     const data = JSON.parse(body || '{}');
     res.setHeader('content-type', 'application/json');
+    if (data.authKey === 'big-key' && req.url.endsWith('/datastoreGet')) return res.end(JSON.stringify({ result: BIG_LIB }));
+    if (data.authKey === 'fresh-key' && req.url.endsWith('/datastoreGet')) return res.end(JSON.stringify({ result: [
+      { _id: 'tt7000000', name: 'Fresh', type: 'movie', _ctime: '2024-01-01T00:00:00Z', state: { timesWatched: 1 } }] }));
     if (data.authKey !== 'good-key') return res.end(JSON.stringify({ error: { code: 1, message: 'Session does not exist' } }));
     if (req.url.endsWith('/datastoreGet')) return res.end(JSON.stringify({ result: LIB }));
     if (req.url.endsWith('/addonCollectionGet')) return res.end(JSON.stringify({ result: { addons: COLLECTION } }));
@@ -60,6 +107,7 @@ const stub = http.createServer((req, res) => {
 });
 await new Promise((r) => stub.listen(0, '127.0.0.1', r));
 const stubUrl = `http://127.0.0.1:${stub.address().port}/api`;
+const tmdbUrl = `http://127.0.0.1:${stub.address().port}/3`;
 
 const PORT = WORKER ? 8799 : 7123;
 const tmp = path.join(os.tmpdir(), `lbg-test-${process.pid}`);
@@ -68,9 +116,11 @@ const base = `http://127.0.0.1:${PORT}`;
 async function startServer() {
   const child = WORKER
     ? spawn('npx', ['wrangler', 'dev', '--port', PORT, '--ip', '127.0.0.1', '--persist-to', tmp,
-        '--var', `STREMIO_API:${stubUrl}`, '--var', `ACCESS_CODE:${CODE}`], { stdio: ['ignore', 'ignore', 'inherit'], detached: true })
+        '--var', `STREMIO_API:${stubUrl}`, '--var', `ACCESS_CODE:${CODE}`,
+        '--var', `TMDB_API:${tmdbUrl}`, '--var', 'TMDB_API_KEY:test-tmdb'], { stdio: ['ignore', 'ignore', 'inherit'], detached: true })
     : spawn(process.execPath, ['server.js'], {
-        env: { ...process.env, PORT, STREMIO_API: stubUrl, ACCESS_CODE: CODE, META_CACHE_FILE: `${tmp}.json` },
+        env: { ...process.env, PORT, STREMIO_API: stubUrl, ACCESS_CODE: CODE, META_CACHE_FILE: `${tmp}.json`,
+          TMDB_API: tmdbUrl, TMDB_API_KEY: 'test-tmdb' },
         stdio: ['ignore', 'ignore', 'inherit'],
       });
   for (let i = 0; ; i++) {
@@ -168,6 +218,61 @@ try {
   assert.equal((await get(`/${enc({ k: 'good-key', r: ['picks'] })}/catalog/movie/smart.rewatch.json`)).metas.length, 0);
   console.log('smart rows: not watched yet, top rated, picks, recent, rewatch, decade');
 
+  // ---- Recommendations ----
+  // Seeds: films finished most recently (The Shining, The Matrix), series started (Breaking Bad).
+  // Inception is recommended by both films, so it comes first; Interstellar is already owned.
+  const recCfg = enc({ k: 'good-key' });
+  const prepared = await (await fetch(base + '/api/recommendations', { method: 'POST', body: withCode({ authKey: 'good-key' }) })).json();
+  assert.deepEqual(prepared, { available: true, pending: false, count: 4 });
+  const callsAfterPrepare = tmdbCalls;
+  const recMovies = (await get(`/${recCfg}/recs/catalog/movie/recs.for-you.json`)).metas;
+  assert.deepEqual(recMovies.map((x) => x.name), ['Inception', 'The Thing', 'Dark City']);
+  assert.deepEqual(recMovies.map((x) => x.id), ['tt1375666', 'tt0084787', 'tt0118929']);
+  assert.ok(recMovies[0].poster.endsWith('/27205.jpg'));
+  assert.deepEqual((await get(`/${recCfg}/recs/catalog/series/recs.for-you.json`)).metas.map((x) => x.name), ['Better Call Saul']);
+  assert.equal(tmdbCalls, callsAfterPrepare, 'rows should come from the cache once prepared');
+  // Recommendations is its own addon: its own manifest, and nothing of it in the main one.
+  const recsManifest = await get(`/${recCfg}/recs/manifest.json`);
+  assert.equal(recsManifest.id, 'community.library-toolbox.recommendations');
+  assert.equal(recsManifest.name, 'Recommendations');
+  assert.deepEqual(recsManifest.catalogs.map((c) => `${c.type}/${c.id}`), ['movie/recs.for-you', 'series/recs.for-you']);
+  assert.equal(recsManifest.behaviorHints.configurationRequired, false);
+  assert.equal((await get('/recs/manifest.json')).behaviorHints.configurationRequired, true);
+  assert.ok(!(await get(`/${recCfg}/manifest.json`)).catalogs.some((c) => c.id === 'recs.for-you'));
+  assert.equal((await get(`/${recCfg}/catalog/movie/recs.for-you.json`)).metas.length, 0);
+  assert.equal((await get(`/${recCfg}/recs/catalog/movie/lbg.all.json`)).metas.length, 0);
+  const recsPage = await fetch(`${base}/${recCfg}/recs/configure`);
+  assert.equal(recsPage.status, 200);
+  assert.match(await recsPage.text(), /Library Toolbox/);
+  console.log('recommendations: served as its own addon, kept out of the main one');
+  console.log(`recommendations: ranked, owned titles left out, served from cache (${callsAfterPrepare} TMDB calls to prepare)`);
+
+  // A big library needs more lookups than one Worker request may make: it fills over a few calls.
+  const bigCalls = [];
+  let big;
+  for (let i = 0; i < 5; i++) {
+    const before = tmdbCalls;
+    big = await (await fetch(base + '/api/recommendations', { method: 'POST', body: withCode({ authKey: 'big-key' }) })).json();
+    bigCalls.push(tmdbCalls - before);
+    if (!big.pending) break;
+  }
+  assert.equal(big.pending, false);
+  assert.equal(big.count, 40, 'row is capped at 40');
+  if (WORKER) {
+    assert.ok(bigCalls.length >= 2, 'should need more than one request on the Worker');
+    assert.ok(bigCalls.every((n) => n <= 45), `each request stays within 45 fetches: ${bigCalls}`);
+  }
+  const bigRow = (await get(`/${enc({ k: 'big-key' })}/recs/catalog/movie/recs.for-you.json`)).metas;
+  assert.equal(bigRow.length, 40);
+  // A key TMDB rejects is reported, rather than looking like "nothing yet" forever.
+  TMDB.badKey = true;
+  const rejected = await fetch(base + "/api/recommendations", { method: "POST", body: withCode({ authKey: "fresh-key" }) });
+  TMDB.badKey = false;
+  assert.equal(rejected.status, 502);
+  assert.match((await rejected.json()).error, /rejected/);
+  console.log('recommendations: a rejected TMDB key is reported');
+  console.log(`recommendations: big library prepared in ${bigCalls.length} call(s) of ${bigCalls.join(', ')} TMDB fetches`);
+
   const cfg2 = enc({ k: 'good-key', g: ['Comedy'], s: 'rating' });
   const sc = await get(`/${cfg2}/catalog/series/lbg.comedy.json`);
   console.log('Comedy series:', sc.metas.map((x) => `${x.name} (${x.imdbRating})`));
@@ -186,15 +291,17 @@ try {
   for (const c of [noCode, wrongCode]) {
     assert.equal(await status(`/${c}/manifest.json`), 403);
     assert.equal(await status(`/${c}/catalog/movie/lbg.sci-fi.json`), 403);
+    assert.equal(await status(`/${c}/recs/manifest.json`), 403);
+    assert.equal(await status(`/${c}/recs/catalog/movie/recs.for-you.json`), 403);
   }
   for (const accessCode of [undefined, 'nope', 'test-cod', 'test-code!']) {
-    for (const p of ['/api/scan', '/api/addons', '/api/addons/order']) {
+    for (const p of ['/api/scan', '/api/addons', '/api/addons/order', '/api/recommendations']) {
       assert.equal(await status(p, { method: 'POST', body: JSON.stringify({ authKey: 'good-key', accessCode, order: [] }) }), 403, `${p} with ${accessCode}`);
     }
   }
   assert.equal(stubCalls, before, 'refused requests must not reach Stremio');
   assert.equal(await status('/manifest.json'), 200); // the bare manifest and settings page stay public
-  console.log('access code: refused 16 requests without the right code, none reached Stremio');
+  console.log('access code: refused 24 requests without the right code, none reached Stremio');
 
   // ---- Addon order module ----
   const addon = (url, name, extra = {}) => ({

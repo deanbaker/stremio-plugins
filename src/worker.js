@@ -18,7 +18,9 @@ export default {
         catalogWaitMs: Infinity,
         metaStore: env.DB ? d1Store(env.DB) : null,
         accessCode: env.ACCESS_CODE || null, // set with: npx wrangler secret put ACCESS_CODE
+        tmdbKey: env.TMDB_API_KEY || null, // set with: npx wrangler secret put TMDB_API_KEY
         ...(env.STREMIO_API && { stremioApi: env.STREMIO_API }), // tests only
+        ...(env.TMDB_API && { tmdbApi: env.TMDB_API }), // tests only
       });
       app = createApp({ configureHtml });
     }

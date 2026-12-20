@@ -16,7 +16,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 configureRuntime({
   metaStore: fileStore(process.env.META_CACHE_FILE || path.join(here, 'data/meta-cache.json')),
   accessCode: process.env.ACCESS_CODE || null,
+  tmdbKey: process.env.TMDB_API_KEY || null,
   ...(process.env.STREMIO_API && { stremioApi: process.env.STREMIO_API }),
+  ...(process.env.TMDB_API && { tmdbApi: process.env.TMDB_API }),
 });
 
 const app = createApp({
