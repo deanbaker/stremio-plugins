@@ -49,10 +49,7 @@ const slug = (g) => g.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 export function catalogs({ genres: cfg }) {
   const out = [];
   for (const type of cfg.types) {
-    const rows = cfg.other ? [...cfg.genres, OTHER] : cfg.genres;
-    for (const genre of rows) {
-      out.push({ type, id: `${PREFIX}${slug(genre)}`, name: `${cfg.prefix}${genre}`, extra: [{ name: 'skip' }] });
-    }
+    // The whole library comes first, then its breakdown by genre.
     if (cfg.browse) {
       out.push({
         type,
@@ -63,6 +60,10 @@ export function catalogs({ genres: cfg }) {
           { name: 'skip' },
         ],
       });
+    }
+    const rows = cfg.other ? [...cfg.genres, OTHER] : cfg.genres;
+    for (const genre of rows) {
+      out.push({ type, id: `${PREFIX}${slug(genre)}`, name: `${cfg.prefix}${genre}`, extra: [{ name: 'skip' }] });
     }
   }
   return out;

@@ -96,7 +96,9 @@ try {
   const m = await get(`/${cfg}/manifest.json`);
   console.log('catalogs:', m.catalogs.map((c) => `${c.type}/${c.id} "${c.name}"`).join(', '));
   assert.equal(m.catalogs.length, 8);
-  assert.equal(m.catalogs[0].name, 'My Sci-Fi');
+  // My Library first, then the genre rows, for each type
+  assert.deepEqual(m.catalogs.slice(0, 4).map((c) => c.name), ['My Library', 'My Sci-Fi', 'My Comedy', 'My Horror']);
+  assert.deepEqual(m.catalogs.map((c) => c.type), ['movie', 'movie', 'movie', 'movie', 'series', 'series', 'series', 'series']);
 
   // Genre row, sorted by recently added
   const scifi = await get(`/${cfg}/catalog/movie/lbg.sci-fi.json`);
