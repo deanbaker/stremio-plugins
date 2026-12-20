@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library by Genre — Stremio addon</title>
+<style>
+  :root {
+    --bg: #0f0d1a; --panel: #1a1730; --panel-2: #231f3d; --line: #332d57;
+    --text: #ece9f7; --muted: #a39dc2; --accent: #8a5cf6; --accent-2: #b392ff;
+    --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: radial-gradient(1200px 600px at 20% -10%, #2a1f5c 0%, var(--bg) 60%) fixed;
+    color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 80px; }
+  header h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.02em; }
+  header p { margin: 0 0 28px; color: var(--muted); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; margin-bottom: 16px; }
+  h2 { margin: 0 0 14px; font-size: 16px; display: flex; gap: 10px; align-items: center; }
+  h2 .n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+    background: var(--accent); font-size: 13px; }
+  label.field { display: block; font-weight: 600; margin-bottom: 6px; }
+  input[type=text], input[type=password], select {
+    width: 100%; padding: 11px 12px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--text); font: inherit; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .row > .grow { flex: 1; }
+  button, .btn { appearance: none; border: 0; border-radius: 9px; padding: 11px 16px; font: inherit; font-weight: 600;
+    background: var(--accent); color: white; cursor: pointer; text-decoration: none; display: inline-block; white-space: nowrap; }
+  button.ghost { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: default; }
+  details { margin-top: 10px; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--accent-2); }
+  details ol { padding-left: 20px; }
+  code { background: #0b0a14; border: 1px solid var(--line); padding: 2px 6px; border-radius: 6px; font-size: 13px; color: #e4dcff; word-break: break-all; }
+  .status { margin-top: 10px; min-height: 22px; color: var(--muted); }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  .toggles { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1px solid var(--line); background: var(--panel-2); color: var(--text); border-radius: 999px;
+    padding: 7px 13px; font-weight: 500; cursor: pointer; user-select: none; }
+  .chip .c { color: var(--muted); font-size: 12px; margin-left: 4px; }
+  .chip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); }
+  .chip[aria-pressed=true] .c { color: #e8e0ff; }
+  .chip.empty { opacity: .45; }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 600px) { .grid2 { grid-template-columns: 1fr; } }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; cursor: pointer; }
+  .check input { margin-top: 4px; accent-color: var(--accent); }
+  .warn { border-left: 3px solid var(--warn); padding: 8px 12px; background: #2a2414; border-radius: 6px; color: #f3e3b5; font-size: 13px; margin-top: 14px; }
+  .mini { display: flex; gap: 8px; margin-bottom: 10px; }
+  .mini button { padding: 6px 10px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Library by Genre</h1>
+    <p>Shows your Stremio library as genre rows on the Board — Sci-Fi, Comedy, Horror… — just like the home screen does for popular titles.</p>
+  </header>
+
+  <section>
+    <h2><span class="n">1</span> Connect your Stremio account</h2>
+    <label class="field" for="authKey">Stremio auth key</label>
+    <div class="row">
+      <input class="grow" id="authKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your auth key">
+      <button class="ghost" id="showKey" type="button">Show</button>
+      <button id="scan" type="button">Scan my library</button>
+    </div>
+    <details>
+      <summary>How do I find my auth key?</summary>
+      <ol>
+        <li>Open <code>https://web.stremio.com</code> in a desktop browser and sign in.</li>
+        <li>Open the developer console (Mac: <code>⌘ ⌥ J</code> in Chrome, Windows: <code>Ctrl Shift J</code>).</li>
+        <li>Paste <code>JSON.parse(localStorage.getItem("profile")).auth.key</code> and press Enter.</li>
+        <li>Copy the value it prints (without the quotes) into the box above.</li>
+      </ol>
+      The key lets this addon read your library. It stops working if you log out of Stremio everywhere.
+    </details>
+    <div class="status" id="scanStatus"></div>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span> Choose your rows</h2>
+    <div class="toggles">
+      <button class="chip" type="button" data-type="movie" aria-pressed="true">Movies</button>
+      <button class="chip" type="button" data-type="series" aria-pressed="true">Series</button>
+    </div>
+    <div class="mini">
+      <button class="ghost" type="button" id="selAll">Select all</button>
+      <button class="ghost" type="button" id="selNone">Clear</button>
+      <button class="ghost" type="button" id="selFound" hidden>Only genres in my library</button>
+    </div>
+    <div class="chips" id="genres"></div>
+    <p class="hint">Each genre becomes one row per type (e.g. “Sci-Fi – Movie” and “Sci-Fi – Series”). Rows appear in the order shown. Scan your library to see counts and sort by size.</p>
+    <label class="check"><input type="checkbox" id="other"> <span>Add an <b>Other</b> row for titles with no genre (e.g. anime from non-IMDb sources)</span></label>
+    <label class="check"><input type="checkbox" id="browse" checked> <span>Add a <b>My Library</b> catalog with a genre dropdown, for browsing in Discover</span></label>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span> Sorting &amp; naming</h2>
+    <div class="grid2">
+      <div>
+        <label class="field" for="sort">Sort each row by</label>
+        <select id="sort"></select>
+      </div>
+      <div>
+        <label class="field" for="prefix">Row name prefix (optional)</label>
+        <input id="prefix" type="text" maxlength="40" placeholder="e.g. My ">
+      </div>
+    </div>
+    <p class="hint">With prefix “My ”, a row is called “My Sci-Fi – Movie”.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span> Install</h2>
+    <label class="field" for="installUrl">Your addon URL</label>
+    <div class="row">
+      <input class="grow" id="installUrl" type="text" readonly placeholder="Add your auth key first">
+      <button class="ghost" id="copy" type="button" disabled>Copy</button>
+      <a class="btn" id="install" href="#" aria-disabled="true">Install</a>
+    </div>
+    <p class="hint" id="installHint"></p>
+    <div class="warn">This URL contains your auth key — treat it like a password and don’t share it. To change settings later, open the addon in Stremio and press <b>Configure</b>, then install the new URL.</div>
+  </section>
+</main>
+
+<script>
+const BOOT = /*__BOOT__*/null;
+const $ = (id) => document.getElementById(id);
+
+const b64url = {
+  enc: (obj) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(obj))))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  dec: (s) => {
+    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+  },
+};
+
+// State: ordered genre list, selected set, counts from the last scan.
+let order = [...BOOT.genres];
+let selected = new Set(BOOT.defaults);
+let counts = null;
+
+// Prefill from /<config>/configure (Stremio's Configure button).
+const seg = location.pathname.split('/').filter(Boolean);
+if (seg.length === 2 && seg[1] === 'configure') {
+  try {
+    const c = b64url.dec(seg[0]);
+    $('authKey').value = c.k || '';
+    if (Array.isArray(c.g)) {
+      selected = new Set(c.g);
+      order = [...c.g, ...order.filter((g) => !selected.has(g))];
+    }
+    if (Array.isArray(c.t)) document.querySelectorAll('[data-type]').forEach((b) =>
+      b.setAttribute('aria-pressed', String(c.t.includes(b.dataset.type))));
+    if (c.s) $('sort').dataset.initial = c.s;
+    $('prefix').value = c.p || '';
+    $('browse').checked = c.a !== false;
+    $('other').checked = c.o === true;
+  } catch { /* ignore a bad config */ }
+}
+
+for (const [value, label] of Object.entries(BOOT.sorts)) $('sort').add(new Option(label, value));
+$('sort').value = $('sort').dataset.initial || 'added';
+
+function renderGenres() {
+  const box = $('genres');
+  box.textContent = '';
+  for (const g of order) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.setAttribute('aria-pressed', String(selected.has(g)));
+    b.textContent = g;
+    if (counts) {
+      const n = counts[g] || 0;
+      const c = document.createElement('span');
+      c.className = 'c';
+      c.textContent = n;
+      b.append(c);
+      if (!n) b.classList.add('empty');
+    }
+    b.onclick = () => { selected.has(g) ? selected.delete(g) : selected.add(g); renderGenres(); update(); };
+    box.append(b);
+  }
+}
+
+function types() {
+  return [...document.querySelectorAll('[data-type]')]
+    .filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.type);
+}
+
+function update() {
+  const k = $('authKey').value.trim();
+  const ready = k && types().length && (selected.size || $('browse').checked || $('other').checked);
+  if (!ready) {
+    $('installUrl').value = '';
+    $('copy').disabled = true;
+    $('install').setAttribute('aria-disabled', 'true');
+    $('install').href = '#';
+    $('installHint').textContent = !k ? 'Add your auth key in step 1.' : 'Pick at least one type and one row.';
+    return;
+  }
+  const cfg = { k, t: types(), g: order.filter((g) => selected.has(g)), s: $('sort').value,
+    p: $('prefix').value, a: $('browse').checked, o: $('other').checked };
+  const url = `${location.origin}/${b64url.enc(cfg)}/manifest.json`;
+  $('installUrl').value = url;
+  $('copy').disabled = false;
+  $('install').removeAttribute('aria-disabled');
+  $('install').href = url.replace(/^https?:/, 'stremio:');
+  const local = /^(127\.|localhost|\[::1\])/.test(location.hostname);
+  $('installHint').textContent = local
+    ? 'Running locally: copy the URL, then in Stremio go to Add-ons and paste it into the search box. (The Install button may not work for http:// addresses.)'
+    : 'Click Install to open Stremio, or copy the URL and paste it into the Add-ons search box.';
+}
+
+document.querySelectorAll('[data-type]').forEach((b) => b.onclick = () => {
+  b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+  update();
+});
+['authKey', 'prefix'].forEach((id) => $(id).addEventListener('input', update));
+['sort', 'browse', 'other'].forEach((id) => $(id).addEventListener('change', update));
+$('selAll').onclick = () => { selected = new Set(order); renderGenres(); update(); };
+$('selNone').onclick = () => { selected.clear(); renderGenres(); update(); };
+$('selFound').onclick = () => { selected = new Set(order.filter((g) => counts?.[g])); renderGenres(); update(); };
+$('showKey').onclick = () => {
+  const i = $('authKey');
+  i.type = i.type === 'password' ? 'text' : 'password';
+  $('showKey').textContent = i.type === 'password' ? 'Show' : 'Hide';
+};
+$('copy').onclick = async () => {
+  await navigator.clipboard.writeText($('installUrl').value);
+  $('copy').textContent = 'Copied';
+  setTimeout(() => ($('copy').textContent = 'Copy'), 1500);
+};
+$('install').addEventListener('click', (e) => { if ($('install').getAttribute('aria-disabled')) e.preventDefault(); });
+
+$('scan').onclick = async () => {
+  const status = $('scanStatus');
+  const authKey = $('authKey').value.trim();
+  if (!authKey) { status.className = 'status bad'; status.textContent = 'Paste your auth key first.'; return; }
+  $('scan').disabled = true;
+  status.className = 'status';
+  status.textContent = 'Reading your library and looking up genres… (the first scan of a big library can take a minute)';
+  try {
+    const res = await fetch('/api/scan', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ authKey, types: ['movie', 'series'] }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    counts = Object.fromEntries(data.genres.map((g) => [g.name, g.count]));
+    order = [...order].sort((a, b) => (counts[b] || 0) - (counts[a] || 0));
+    // If the user hasn't customised much, pick genres that actually exist in the library.
+    selected = new Set(order.filter((g) => counts[g]).slice(0, 12));
+    $('selFound').hidden = false;
+    renderGenres();
+    update();
+    status.className = 'status ok';
+    status.textContent = `Found ${data.total} titles across ${data.genres.length} genres.` +
+      (data.other ? ` ${data.other} have no genre info.` : '') +
+      (data.pending ? ` Still looking up ${data.pending} — they'll appear shortly.` : '') +
+      ' Selected your 12 biggest genres; adjust below.';
+  } catch (err) {
+    status.className = 'status bad';
+    status.textContent = err.message;
+  } finally {
+    $('scan').disabled = false;
+  }
+};
+
+renderGenres();
+update();
+</script>
+</body>
+</html>
