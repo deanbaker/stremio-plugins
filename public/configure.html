@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Library by Genre — Stremio addon</title>
+<title>Library Toolbox — Stremio addon</title>
 <style>
   :root {
     --bg: #0f0d1a; --panel: #1a1730; --panel-2: #231f3d; --line: #332d57;
@@ -53,23 +53,39 @@
   .check input { margin-top: 4px; accent-color: var(--accent); }
   .warn { border-left: 3px solid var(--warn); padding: 8px 12px; background: #2a2414; border-radius: 6px; color: #f3e3b5; font-size: 13px; margin-top: 14px; }
   .mini { display: flex; gap: 8px; margin-bottom: 10px; }
+  .tabs { display: flex; gap: 6px; margin: 26px 0 14px; border-bottom: 1px solid var(--line); }
+  .tab { background: none; color: var(--muted); border-radius: 9px 9px 0 0; padding: 10px 16px;
+    border: 1px solid transparent; border-bottom: none; margin-bottom: -1px; }
+  .tab[aria-selected=true] { color: var(--text); background: var(--panel); border-color: var(--line); }
+  .addons { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; }
+  .addon { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px;
+    background: var(--panel-2); border: 1px solid var(--line); cursor: grab; }
+  .addon.dragging { opacity: .4; }
+  .addon.self { border-color: var(--accent); }
+  .addon .grip { color: var(--muted); font-size: 18px; line-height: 1; user-select: none; }
+  .addon .pos { color: var(--muted); font-size: 12px; width: 18px; text-align: right; }
+  .addon img, .addon .ph { width: 32px; height: 32px; border-radius: 7px; object-fit: contain; background: #0b0a14; flex: none; }
+  .addon .ph { display: grid; place-items: center; font-weight: 700; color: var(--accent-2); }
+  .addon .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: #2c2650; color: var(--accent-2); margin-left: 6px; }
+  .addon .mv { padding: 4px 9px; font-size: 13px; background: transparent; border: 1px solid var(--line); color: var(--text); }
+  .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
   .mini button { padding: 6px 10px; font-size: 13px; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>Library by Genre</h1>
-    <p>Shows your Stremio library as genre rows on the Board — Sci-Fi, Comedy, Horror… — just like the home screen does for popular titles.</p>
+    <h1>Library Toolbox</h1>
+    <p>A bundle of Stremio tools with one install link: your library as <b>genre rows</b> on the Board, and a tool to <b>reorder your addons</b>.</p>
   </header>
 
   <section>
-    <h2><span class="n">1</span> Connect your Stremio account</h2>
+    <h2>Connect your Stremio account</h2>
     <label class="field" for="authKey">Stremio auth key</label>
     <div class="row">
       <input class="grow" id="authKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your auth key">
       <button class="ghost" id="showKey" type="button">Show</button>
-      <button id="scan" type="button">Scan my library</button>
     </div>
     <details>
       <summary>How do I find my auth key?</summary>
@@ -79,13 +95,22 @@
         <li>Paste <code>JSON.parse(localStorage.getItem("profile")).auth.key</code> and press Enter.</li>
         <li>Copy the value it prints (without the quotes) into the box above.</li>
       </ol>
-      The key lets this addon read your library. It stops working if you log out of Stremio everywhere.
+      The key lets the toolbox read your library and addon list. It stops working if you log out of Stremio everywhere.
     </details>
-    <div class="status" id="scanStatus"></div>
   </section>
 
+  <nav class="tabs" role="tablist">
+    <button class="tab" type="button" role="tab" data-tab="genres" aria-selected="true">Library by Genre</button>
+    <button class="tab" type="button" role="tab" data-tab="order" aria-selected="false">Addon order</button>
+  </nav>
+
+  <div id="tab-genres" role="tabpanel">
   <section>
-    <h2><span class="n">2</span> Choose your rows</h2>
+    <h2>Choose your rows</h2>
+    <div class="row" style="margin-bottom:14px">
+      <button id="scan" type="button">Scan my library</button>
+      <span class="status" id="scanStatus" style="margin:0"></span>
+    </div>
     <div class="toggles">
       <button class="chip" type="button" data-type="movie" aria-pressed="true">Movies</button>
       <button class="chip" type="button" data-type="series" aria-pressed="true">Series</button>
@@ -102,7 +127,7 @@
   </section>
 
   <section>
-    <h2><span class="n">3</span> Sorting &amp; naming</h2>
+    <h2>Sorting &amp; naming</h2>
     <div class="grid2">
       <div>
         <label class="field" for="sort">Sort each row by</label>
@@ -115,9 +140,28 @@
     </div>
     <p class="hint">With prefix “My ”, a row is called “My Sci-Fi – Movie”.</p>
   </section>
+  </div>
+
+  <div id="tab-order" role="tabpanel" hidden>
+  <section>
+    <h2>Addon order</h2>
+    <p class="hint" style="margin-top:0">Stremio shows rows on the Board, and catalogs in Discover, in the order of your addons. Drag to reorder (or use the arrows), then save. This changes your Stremio account directly, on every device; there’s nothing to reinstall. It only ever reorders — it can’t add or remove addons.</p>
+    <div class="actions" style="margin-top:12px">
+      <button id="loadAddons" type="button">Load my addons</button>
+    </div>
+    <ol class="addons" id="addonList"></ol>
+    <div class="actions" id="orderActions" hidden>
+      <button id="saveOrder" type="button" disabled>Save order</button>
+      <button class="ghost" id="resetOrder" type="button" disabled>Discard changes</button>
+      <button class="ghost" id="undoOrder" type="button" hidden>Undo last save</button>
+    </div>
+    <div class="status" id="orderStatus"></div>
+    <p class="hint">If Stremio doesn’t show the new order straight away, restart it.</p>
+  </section>
+  </div>
 
   <section>
-    <h2><span class="n">4</span> Install</h2>
+    <h2>Install the toolbox</h2>
     <label class="field" for="installUrl">Your addon URL</label>
     <div class="row">
       <input class="grow" id="installUrl" type="text" readonly placeholder="Add your auth key first">
@@ -125,7 +169,7 @@
       <a class="btn" id="install" href="#" aria-disabled="true">Install</a>
     </div>
     <p class="hint" id="installHint"></p>
-    <div class="warn">This URL contains your auth key — treat it like a password and don’t share it. To change settings later, open the addon in Stremio and press <b>Configure</b>, then install the new URL.</div>
+    <div class="warn">This URL contains your auth key — treat it like a password and don’t share it. To change Library by Genre settings later, open the toolbox in Stremio and press <b>Configure</b>, then install the new URL. The addon order tool doesn’t need installing.</div>
   </section>
 </main>
 
@@ -143,8 +187,9 @@ const b64url = {
 };
 
 // State: ordered genre list, selected set, counts from the last scan.
-let order = [...BOOT.genres];
-let selected = new Set(BOOT.defaults);
+const G = BOOT.genres; // Library by Genre module's data
+let order = [...G.genres];
+let selected = new Set(G.defaults);
 let counts = null;
 
 // Prefill from /<config>/configure (Stremio's Configure button).
@@ -166,7 +211,7 @@ if (seg.length === 2 && seg[1] === 'configure') {
   } catch { /* ignore a bad config */ }
 }
 
-for (const [value, label] of Object.entries(BOOT.sorts)) $('sort').add(new Option(label, value));
+for (const [value, label] of Object.entries(G.sorts)) $('sort').add(new Option(label, value));
 $('sort').value = $('sort').dataset.initial || 'added';
 
 function renderGenres() {
@@ -249,10 +294,18 @@ $('scan').onclick = async () => {
   status.className = 'status';
   status.textContent = 'Reading your library and looking up genres… (the first scan of a big library can take a minute)';
   try {
-    const res = await fetch('/api/scan', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ authKey, types: ['movie', 'series'] }) });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    // Each call looks up a batch of titles; keep going until they're all done
+    // (or stop making progress, e.g. Cinemeta is down).
+    let data, lastPending = Infinity;
+    for (let round = 0; round < 200; round++) {
+      const res = await fetch('/api/scan', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ authKey, types: ['movie', 'series'] }) });
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+      if (!data.pending || data.pending >= lastPending) break;
+      lastPending = data.pending;
+      status.textContent = `Looking up genres… ${data.total - data.pending} of ${data.total} titles done`;
+    }
     counts = Object.fromEntries(data.genres.map((g) => [g.name, g.count]));
     order = [...order].sort((a, b) => (counts[b] || 0) - (counts[a] || 0));
     // If the user hasn't customised much, pick genres that actually exist in the library.
@@ -263,7 +316,7 @@ $('scan').onclick = async () => {
     status.className = 'status ok';
     status.textContent = `Found ${data.total} titles across ${data.genres.length} genres.` +
       (data.other ? ` ${data.other} have no genre info.` : '') +
-      (data.pending ? ` Still looking up ${data.pending} — they'll appear shortly.` : '') +
+      (data.pending ? ` Couldn't look up ${data.pending} yet; they'll be retried when Stremio loads your rows.` : '') +
       ' Selected your 12 biggest genres; adjust below.';
   } catch (err) {
     status.className = 'status bad';
@@ -272,6 +325,128 @@ $('scan').onclick = async () => {
     $('scan').disabled = false;
   }
 };
+
+// ---- tabs ----
+document.querySelectorAll('[data-tab]').forEach((t) => t.onclick = () => {
+  document.querySelectorAll('[data-tab]').forEach((x) => {
+    x.setAttribute('aria-selected', String(x === t));
+    $(`tab-${x.dataset.tab}`).hidden = x !== t;
+  });
+});
+
+// ---- addon order ----
+let addons = [];        // current (possibly unsaved) order
+let savedUrls = [];     // order as it is on the account
+let undoUrls = null;    // order before the last save
+const urlsOf = (list) => list.map((a) => a.url);
+const dirty = () => urlsOf(addons).join('\n') !== savedUrls.join('\n');
+
+async function api(path, body) {
+  const authKey = $('authKey').value.trim();
+  if (!authKey) throw new Error('Paste your auth key at the top first.');
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ authKey, ...body }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+
+function orderStatus(text, kind = '') {
+  $('orderStatus').className = `status ${kind}`;
+  $('orderStatus').textContent = text;
+}
+
+function move(from, to) {
+  if (to < 0 || to >= addons.length || from === to) return;
+  const [a] = addons.splice(from, 1);
+  addons.splice(to, 0, a);
+  renderAddons();
+}
+
+let dragFrom = null;
+function renderAddons() {
+  const list = $('addonList');
+  list.textContent = '';
+  addons.forEach((a, i) => {
+    const li = document.createElement('li');
+    li.className = 'addon' + (a.self ? ' self' : '');
+    li.draggable = true;
+    const pos = document.createElement('span'); pos.className = 'pos'; pos.textContent = i + 1;
+    const grip = document.createElement('span'); grip.className = 'grip'; grip.textContent = '⋮⋮';
+    let icon;
+    if (a.logo) {
+      icon = document.createElement('img'); icon.src = a.logo; icon.alt = '';
+      icon.onerror = () => icon.replaceWith(Object.assign(document.createElement('span'), { className: 'ph', textContent: a.name[0] || '?' }));
+    } else {
+      icon = Object.assign(document.createElement('span'), { className: 'ph', textContent: a.name[0] || '?' });
+    }
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = a.name; nm.title = a.description || a.url;
+    if (a.self) nm.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'This toolbox' }));
+    if (a.protected) nm.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'Built-in' }));
+    const up = Object.assign(document.createElement('button'), { type: 'button', className: 'mv', textContent: '↑', title: 'Move up' });
+    const down = Object.assign(document.createElement('button'), { type: 'button', className: 'mv', textContent: '↓', title: 'Move down' });
+    up.disabled = i === 0; down.disabled = i === addons.length - 1;
+    up.onclick = () => move(i, i - 1);
+    down.onclick = () => move(i, i + 1);
+    li.append(pos, grip, icon, nm, up, down);
+    li.addEventListener('dragstart', (e) => { dragFrom = i; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+    li.addEventListener('dragend', () => { dragFrom = null; li.classList.remove('dragging'); });
+    li.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (dragFrom === null || dragFrom === i) return;
+      move(dragFrom, i);
+      dragFrom = i;
+    });
+    list.append(li);
+  });
+  $('orderActions').hidden = !addons.length;
+  $('saveOrder').disabled = !dirty();
+  $('resetOrder').disabled = !dirty();
+  $('undoOrder').hidden = !undoUrls;
+}
+
+$('loadAddons').onclick = async () => {
+  $('loadAddons').disabled = true;
+  orderStatus('Loading your addons…');
+  try {
+    const data = await api('/api/addons');
+    addons = data.addons;
+    savedUrls = urlsOf(addons);
+    undoUrls = null;
+    renderAddons();
+    $('loadAddons').textContent = 'Reload';
+    orderStatus(`${addons.length} addons, in the order Stremio uses.`);
+  } catch (err) {
+    orderStatus(err.message, 'bad');
+  } finally {
+    $('loadAddons').disabled = false;
+  }
+};
+
+async function saveOrder(urls, message) {
+  $('saveOrder').disabled = true;
+  orderStatus('Saving…');
+  try {
+    const data = await api('/api/addons/order', { order: urls, previous: savedUrls });
+    undoUrls = data.previous;
+    addons = data.addons;
+    savedUrls = urlsOf(addons);
+    renderAddons();
+    orderStatus(message, 'ok');
+  } catch (err) {
+    orderStatus(err.message, 'bad');
+    $('saveOrder').disabled = !dirty();
+  }
+}
+
+$('saveOrder').onclick = () => saveOrder(urlsOf(addons), 'Saved. Your addons are in the new order on every device.');
+$('resetOrder').onclick = () => {
+  const byUrl = new Map(addons.map((a) => [a.url, a]));
+  addons = savedUrls.map((u) => byUrl.get(u));
+  renderAddons();
+  orderStatus('');
+};
+$('undoOrder').onclick = () => saveOrder(undoUrls, 'Undone. Your previous order is back.');
 
 renderGenres();
 update();

@@ -1,15 +1,21 @@
 {
   "name": "stremio-library-genres",
   "version": "1.0.0",
-  "description": "Stremio addon that shows your library grouped by genre, as rows on the Board.",
+  "description": "Stremio addon that shows your library grouped into genre rows on the Board. Runs on Node or Cloudflare Workers.",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/smoke.js"
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/smoke.js",
+    "test:worker": "node test/smoke.js worker"
   },
   "engines": {
     "node": ">=18"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "wrangler": "^4.176.0"
+  }
 }

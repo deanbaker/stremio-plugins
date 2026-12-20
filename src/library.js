@@ -2,29 +2,24 @@
 // Library items carry id/name/type/poster and watch state, but no genres —
 // those come from Cinemeta (see meta.js).
 
-const API = process.env.STREMIO_API || 'https://api.strem.io/api';
+import { runtime } from './runtime.js';
+import { stremioCall } from './stremio-api.js';
+import { AuthError } from './errors.js';
+
 const LIBRARY_TTL_MS = 2 * 60 * 1000;
 
-const cache = new Map(); // authKey -> { at, items, pending }
-
-export class AuthError extends Error {}
+const cache = new Map(); // authKey -> { at, items, pending? }
 
 async function fetchLibrary(authKey) {
-  const res = await fetch(`${API}/datastoreGet`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ authKey, collection: 'libraryItem', ids: [], all: true }),
-  });
-  const body = await res.json().catch(() => null);
-  if (!body) throw new Error(`Stremio API returned ${res.status}`);
-  if (body.error) {
-    const msg = body.error.message || 'Stremio API error';
-    throw /session/i.test(msg) ? new AuthError(msg) : new Error(msg);
-  }
-  const items = Array.isArray(body.result) ? body.result : [];
-  return items.filter(
-    (i) => i && !i.removed && !i.temp && (i.type === 'movie' || i.type === 'series')
-  );
+  const result = await stremioCall('datastoreGet', { authKey, collection: 'libraryItem', ids: [], all: true });
+  const items = Array.isArray(result) ? result : [];
+  return items
+    .filter((i) => i && !i.removed && !i.temp && (i.type === 'movie' || i.type === 'series'))
+    // Keep only what we use, so the cached copy stays small.
+    .map(({ _id, name, type, poster, posterShape, _ctime, state }) => ({
+      _id, name, type, poster, posterShape, _ctime,
+      state: { lastWatched: state?.lastWatched },
+    }));
 }
 
 export async function getLibrary(authKey) {
@@ -46,7 +41,7 @@ export async function getLibrary(authKey) {
       cache.delete(authKey);
       throw err;
     });
-  cache.set(authKey, { ...hit, pending });
+  if (runtime.shareInflight) cache.set(authKey, { ...hit, pending });
   return pending;
 }
 

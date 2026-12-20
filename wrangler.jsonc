@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "stremio-library-genres",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  // Genre cache. Wrangler creates the database on first deploy (no ID needed here).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "stremio-library-genres" }
+  ],
+  "observability": { "enabled": true }
+}

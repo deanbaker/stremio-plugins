@@ -1,8 +1,10 @@
-// Manifest + catalog logic. Each selected genre becomes its own catalog, so it
+// Module: Library by Genre. Each selected genre becomes its own catalog, so it
 // shows up as its own row on Stremio's Board (home screen).
 
-import { getLibrary, addedAt, lastWatchedAt } from './library.js';
-import { enrich } from './meta.js';
+import { getLibrary, addedAt, lastWatchedAt } from '../library.js';
+import { enrich } from '../meta.js';
+
+export const id = 'genres';
 
 export const GENRES = [
   'Action', 'Adventure', 'Animation', 'Biography', 'Comedy', 'Crime', 'Documentary',
@@ -21,39 +23,18 @@ export const SORTS = {
 const TYPES = ['movie', 'series'];
 const PAGE = 100;
 const OTHER = 'Other'; // items Cinemeta has no genres for
+const PREFIX = 'lbg.'; // catalog ids this module owns
 
-const BASE_MANIFEST = {
-  id: 'community.library-by-genre',
-  version: '1.0.0',
-  name: 'Library by Genre',
-  description: 'Your Stremio library, grouped into genre rows on the Board.',
-  logo: 'https://www.stremio.com/website/stremio-logo-small.png',
-  resources: ['catalog'],
-  types: TYPES,
-  catalogs: [],
-  behaviorHints: { configurable: true, configurationRequired: true },
-};
+// Settings for the settings page.
+export const boot = { genres: GENRES, defaults: DEFAULT_GENRES, sorts: SORTS };
 
-// ---- config (lives base64url-encoded in the addon URL) ----
-
-export function encodeConfig(cfg) {
-  return Buffer.from(JSON.stringify(cfg)).toString('base64url');
-}
-
-export function decodeConfig(str) {
-  let raw;
-  try {
-    raw = JSON.parse(Buffer.from(str, 'base64url').toString('utf8'));
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw.k !== 'string' || !raw.k) return null;
+// This module's settings, from the raw config in the addon URL.
+// (Kept at the top level of the config so install URLs from before the bundle still work.)
+export function parseConfig(raw) {
   const types = (Array.isArray(raw.t) ? raw.t : TYPES).filter((t) => TYPES.includes(t));
-  const genres = (Array.isArray(raw.g) ? raw.g : DEFAULT_GENRES).filter((g) => GENRES.includes(g));
   return {
-    authKey: raw.k,
     types: types.length ? types : TYPES,
-    genres,
+    genres: (Array.isArray(raw.g) ? raw.g : DEFAULT_GENRES).filter((g) => GENRES.includes(g)),
     sort: SORTS[raw.s] ? raw.s : 'added',
     prefix: typeof raw.p === 'string' ? raw.p.slice(0, 40) : '',
     browse: raw.a !== false, // extra "whole library" catalog with a genre dropdown
@@ -65,26 +46,17 @@ export function decodeConfig(str) {
 
 const slug = (g) => g.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
-export function baseManifest() {
-  return BASE_MANIFEST;
-}
-
-export function buildManifest(cfg) {
-  const catalogs = [];
+export function catalogs({ genres: cfg }) {
+  const out = [];
   for (const type of cfg.types) {
     const rows = cfg.other ? [...cfg.genres, OTHER] : cfg.genres;
     for (const genre of rows) {
-      catalogs.push({
-        type,
-        id: `lbg.${slug(genre)}`,
-        name: `${cfg.prefix}${genre}`,
-        extra: [{ name: 'skip' }],
-      });
+      out.push({ type, id: `${PREFIX}${slug(genre)}`, name: `${cfg.prefix}${genre}`, extra: [{ name: 'skip' }] });
     }
     if (cfg.browse) {
-      catalogs.push({
+      out.push({
         type,
-        id: 'lbg.all',
+        id: `${PREFIX}all`,
         name: 'My Library',
         extra: [
           { name: 'genre', options: [...GENRES, OTHER], isRequired: false },
@@ -93,15 +65,12 @@ export function buildManifest(cfg) {
       });
     }
   }
-  return {
-    ...BASE_MANIFEST,
-    description: `${BASE_MANIFEST.description} Sorted by: ${SORTS[cfg.sort].toLowerCase()}.`,
-    catalogs,
-    behaviorHints: { configurable: true, configurationRequired: false },
-  };
+  return out;
 }
 
 // ---- catalogs ----
+
+export const ownsCatalog = (catalogId) => catalogId.startsWith(PREFIX);
 
 const sorters = {
   added: (a, b) => addedAt(b.item) - addedAt(a.item),
@@ -112,9 +81,9 @@ const sorters = {
   rating: (a, b) => (b.meta?.imdbRating || 0) - (a.meta?.imdbRating || 0),
 };
 
-function genreForCatalogId(id, extra) {
-  if (id === 'lbg.all') return extra.genre || null;
-  const s = id.replace(/^lbg\./, '');
+function genreForCatalogId(catalogId, extra) {
+  if (catalogId === `${PREFIX}all`) return extra.genre || null;
+  const s = catalogId.slice(PREFIX.length);
   if (s === slug(OTHER)) return OTHER;
   return GENRES.find((g) => slug(g) === s) || null;
 }
@@ -140,14 +109,13 @@ function toMetaPreview({ item, meta }) {
 }
 
 // Returns { metas, partial } — partial means some genre lookups weren't done yet.
-export async function getCatalog(cfg, type, id, extra = {}) {
-  if (!cfg.types.includes(type) || !id.startsWith('lbg.')) return { metas: [], partial: false };
-  const genre = genreForCatalogId(id, extra);
-  if (id !== 'lbg.all' && !genre) return { metas: [], partial: false };
+export async function getCatalog({ authKey, genres: cfg }, type, catalogId, extra = {}) {
+  if (!cfg.types.includes(type)) return { metas: [], partial: false };
+  const genre = genreForCatalogId(catalogId, extra);
+  if (catalogId !== `${PREFIX}all` && !genre) return { metas: [], partial: false };
 
-  const library = (await getLibrary(cfg.authKey)).filter((i) => i.type === type);
-  // Don't keep Stremio waiting forever on a cold cache; return what we have.
-  const { entries, pending } = await enrich(library, { timeoutMs: 8000 });
+  const library = (await getLibrary(authKey)).filter((i) => i.type === type);
+  const { entries, pending } = await enrich(library);
 
   const skip = Math.max(0, parseInt(extra.skip, 10) || 0);
   const metas = entries
@@ -158,8 +126,10 @@ export async function getCatalog(cfg, type, id, extra = {}) {
   return { metas, partial: pending > 0 };
 }
 
-// Used by the configure page: which genres exist in this library, and how many titles each.
-export async function scanGenres(authKey, types = TYPES) {
+// ---- settings page API ----
+
+// Which genres exist in this library, and how many titles each.
+async function scan({ authKey, types = TYPES }) {
   const library = (await getLibrary(authKey)).filter((i) => types.includes(i.type));
   const { entries, pending } = await enrich(library, { timeoutMs: 60000 });
   const counts = {};
@@ -175,3 +145,7 @@ export async function scanGenres(authKey, types = TYPES) {
     .sort((a, b) => b.count - a.count);
   return { total: library.length, pending, other, genres };
 }
+
+export const routes = {
+  'POST /api/scan': scan,
+};

@@ -1,5 +1,6 @@
 // End-to-end smoke test: a fake Stremio API (stub library) + the real Cinemeta.
-// Run: npm test
+// Run: npm test             (Node server)
+//      npm run test:worker  (Cloudflare Worker under `wrangler dev`, with a local D1)
 
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -18,27 +19,54 @@ const LIB = [
   { _id: 'tt0110912', name: 'Temp one', type: 'movie', temp: true },
 ];
 
+const WORKER = process.argv[2] === 'worker';
+// On the Worker, genre lookups are capped at 40 per request: add titles Cinemeta
+// doesn't know (old, so they sort last) to check the scan finishes in several batches.
+const FILLER = WORKER ? 45 : 0;
+for (let i = 0; i < FILLER; i++) {
+  LIB.push({ _id: `tt99${String(i).padStart(6, '0')}`, name: `Filler ${i}`, type: 'movie', _ctime: '2000-01-01T00:00:00Z', state: {} });
+}
+
+// The account's installed addons (filled in once we know the server's address).
+let COLLECTION = [];
+let setCalls = 0;
+
 const stub = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
-    const { authKey } = JSON.parse(body || '{}');
+    const data = JSON.parse(body || '{}');
     res.setHeader('content-type', 'application/json');
-    if (authKey !== 'good-key') return res.end(JSON.stringify({ error: { code: 1, message: 'Session does not exist' } }));
-    res.end(JSON.stringify({ result: LIB }));
+    if (data.authKey !== 'good-key') return res.end(JSON.stringify({ error: { code: 1, message: 'Session does not exist' } }));
+    if (req.url.endsWith('/datastoreGet')) return res.end(JSON.stringify({ result: LIB }));
+    if (req.url.endsWith('/addonCollectionGet')) return res.end(JSON.stringify({ result: { addons: COLLECTION } }));
+    if (req.url.endsWith('/addonCollectionSet')) {
+      setCalls++;
+      COLLECTION = data.addons;
+      return res.end(JSON.stringify({ result: { success: true } }));
+    }
+    res.statusCode = 404;
+    res.end('{}');
   });
 });
 await new Promise((r) => stub.listen(0, '127.0.0.1', r));
 const stubUrl = `http://127.0.0.1:${stub.address().port}/api`;
 
-const PORT = 7123;
-const proc = spawn(process.execPath, ['server.js'], {
-  env: { ...process.env, PORT, STREMIO_API: stubUrl,
-    META_CACHE_FILE: path.join(os.tmpdir(), `lbg-test-${process.pid}.json`) },
-  stdio: ['ignore', 'pipe', 'inherit'],
-});
-await new Promise((r) => proc.stdout.once('data', r));
+const PORT = WORKER ? 8799 : 7123;
+const tmp = path.join(os.tmpdir(), `lbg-test-${process.pid}`);
+const proc = WORKER
+  ? spawn('npx', ['wrangler', 'dev', '--port', PORT, '--ip', '127.0.0.1', '--persist-to', tmp,
+      '--var', `STREMIO_API:${stubUrl}`], { stdio: ['ignore', 'ignore', 'inherit'], detached: true })
+  : spawn(process.execPath, ['server.js'], {
+      env: { ...process.env, PORT, STREMIO_API: stubUrl, META_CACHE_FILE: `${tmp}.json` },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
 const base = `http://127.0.0.1:${PORT}`;
+for (let i = 0; ; i++) {
+  try { await fetch(base + '/manifest.json'); break; } catch {}
+  if (i > 120) throw new Error('server did not start');
+  await new Promise((r) => setTimeout(r, 500));
+}
 const get = async (p) => (await fetch(base + p)).json();
 const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 
@@ -48,10 +76,16 @@ try {
   assert.equal(m0.behaviorHints.configurationRequired, true);
 
   // Scan
-  const scanRes = await fetch(base + '/api/scan', { method: 'POST', body: JSON.stringify({ authKey: 'good-key' }) });
-  const scan = await scanRes.json();
-  console.log('scan:', JSON.stringify(scan));
-  assert.equal(scan.total, 6);
+  const scanOnce = async () =>
+    (await fetch(base + '/api/scan', { method: 'POST', body: JSON.stringify({ authKey: 'good-key' }) })).json();
+  let scan = await scanOnce();
+  let rounds = 1;
+  if (WORKER) assert.ok(scan.pending > 0, 'first Worker scan should stop after one batch');
+  while (scan.pending && rounds < 10) { scan = await scanOnce(); rounds++; }
+  console.log(`scan (${rounds} round${rounds > 1 ? 's' : ''}):`, JSON.stringify(scan));
+  assert.equal(scan.total, 6 + FILLER);
+  assert.equal(scan.pending, 0);
+  assert.equal(scan.other, FILLER);
   assert.ok(scan.genres.find((g) => g.name === 'Sci-Fi')?.count >= 2);
 
   const bad = await fetch(base + '/api/scan', { method: 'POST', body: JSON.stringify({ authKey: 'nope' }) });
@@ -77,7 +111,7 @@ try {
   const horror = await get(`/${cfg}/catalog/movie/lbg.all/genre=Horror.json`);
   assert.deepEqual(horror.metas.map((x) => x.name), ['The Shining']);
   const all = await get(`/${cfg}/catalog/movie/lbg.all.json`);
-  assert.equal(all.metas.length, 4);
+  assert.equal(all.metas.length, 4 + FILLER);
   const page2 = await get(`/${cfg}/catalog/movie/lbg.all/skip=100.json`);
   assert.equal(page2.metas.length, 0);
 
@@ -91,8 +125,59 @@ try {
   const html = await (await fetch(`${base}/${cfg}/configure`)).text();
   assert.ok(html.includes('"Sci-Fi"') && !html.includes('__BOOT__'));
 
+  // ---- Addon order module ----
+  const addon = (url, name, extra = {}) => ({
+    transportUrl: url, transportName: '', manifest: { id: name, name, version: '1.0.0', catalogs: [], resources: [] },
+    flags: {}, ...extra,
+  });
+  COLLECTION = [
+    addon('https://v3-cinemeta.strem.io/manifest.json', 'Cinemeta', { flags: { official: true, protected: true } }),
+    addon('https://trending.example/manifest.json', 'Trending'),
+    addon('https://streaming.example/manifest.json', 'Streaming Catalogs'),
+    addon(`${base}/${cfg}/manifest.json`, 'Library Toolbox'),
+  ];
+  const original = structuredClone(COLLECTION);
+  const post = async (p, body) => {
+    const r = await fetch(base + p, { method: 'POST', body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  };
+
+  const listed = await post('/api/addons', { authKey: 'good-key' });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body.addons.map((a) => a.name), ['Cinemeta', 'Trending', 'Streaming Catalogs', 'Library Toolbox']);
+  assert.deepEqual(listed.body.addons.map((a) => a.self), [false, false, false, true]);
+  assert.equal(listed.body.addons[0].protected, true);
+  const loaded = listed.body.addons.map((a) => a.url);
+
+  // Refused: an addon missing, an addon added, a stale list, a bad key. None may write.
+  const missing = await post('/api/addons/order', { authKey: 'good-key', order: loaded.slice(1), previous: loaded });
+  assert.equal(missing.status, 409);
+  const added = await post('/api/addons/order', { authKey: 'good-key', order: [...loaded, 'https://evil.example/manifest.json'].slice(1), previous: loaded });
+  assert.equal(added.status, 409);
+  const stale = await post('/api/addons/order', { authKey: 'good-key', order: loaded, previous: [...loaded].reverse() });
+  assert.equal(stale.status, 409);
+  const badKey = await post('/api/addons/order', { authKey: 'nope', order: loaded });
+  assert.equal(badKey.status, 401);
+  assert.equal(setCalls, 0, 'refused saves must not write');
+  assert.deepEqual(COLLECTION, original);
+
+  // Allowed: move the toolbox right after Trending. Every addon's details must survive untouched.
+  const wanted = [loaded[0], loaded[1], loaded[3], loaded[2]];
+  const saved = await post('/api/addons/order', { authKey: 'good-key', order: wanted, previous: loaded });
+  assert.equal(saved.status, 200);
+  assert.equal(setCalls, 1);
+  assert.deepEqual(COLLECTION.map((a) => a.transportUrl), wanted);
+  assert.deepEqual(COLLECTION, [original[0], original[1], original[3], original[2]]);
+  assert.deepEqual(saved.body.previous, loaded);
+
+  // Undo puts it back.
+  const undone = await post('/api/addons/order', { authKey: 'good-key', order: saved.body.previous, previous: wanted });
+  assert.equal(undone.status, 200);
+  assert.deepEqual(COLLECTION, original);
+  console.log('addon order: refused 4 bad saves, reordered, undid');
+
   console.log('\nAll checks passed.');
 } finally {
-  proc.kill();
+  if (WORKER) process.kill(-proc.pid); else proc.kill();
   stub.close();
 }

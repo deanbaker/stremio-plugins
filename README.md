@@ -1,52 +1,92 @@
-# Library by Genre: a Stremio addon
+# Library Toolbox: a bundle of Stremio tools
 
-Shows your Stremio **library** as genre rows on the Board, the same way the home screen groups popular titles. For example: "Sci-Fi – Movie", "Comedy – Series", "Horror – Movie".
+One addon, one install link, several tools:
 
-## How it works
+- **Library by Genre** shows your Stremio library as genre rows on the Board, the same way the home screen groups popular titles. For example: "Sci-Fi – Movie", "Comedy – Series", "Horror – Movie".
+- **Addon order** reorders the addons on your Stremio account. That order controls the order of rows on the Board and of catalogs in Discover.
+
+More tools can be added as modules (see [Adding a module](#adding-a-module)).
+
+## Library by Genre: how it works
 
 - Stremio stores your library in your account. This addon reads it with your **auth key**.
-- Library items don't include genres, so the addon looks up each title on Cinemeta (Stremio's official metadata addon). It caches the results in `data/meta-cache.json`, so each title is only looked up once.
+- Library items don't include genres, so the addon looks up each title on Cinemeta (Stremio's official metadata addon). It caches the results, so each title is only looked up once.
 - Each genre you pick becomes its own catalog, and Stremio shows every catalog as its own row on the Board.
 - An optional **My Library** catalog has a genre dropdown, so you can browse in Discover.
 - Each row can be sorted by recently added, recently watched, title, year, or IMDb rating.
 
-No dependencies are needed, just Node 18 or newer.
+## Addon order
 
-## Run it
+On the settings page, open the **Addon order** tab, click **Load my addons**, then drag (or use the arrows) and click **Save order**. The change is saved to your Stremio account straight away, on every device, and nothing needs reinstalling. **Undo last save** puts the previous order back.
+
+Saving can only reorder. The server re-reads your current addon list and refuses the save if the new order isn't exactly the same addons. So it can't add, remove or change an addon. It also won't overwrite a list that changed somewhere else after you loaded it.
+
+## Running it
+
+It runs in two ways from the same code:
+
+- **On Cloudflare Workers** (free, always on, works on every device). The genre cache is stored in a D1 database.
+- **Locally with Node 18+** (no dependencies). The genre cache is stored in `data/meta-cache.json`.
+
+## Deploy to Cloudflare Workers (free)
+
+```bash
+npm install
+npx wrangler login
+npm run deploy
+```
+
+The first deploy creates the Worker and its D1 database. Wrangler then prints your address, e.g. `https://stremio-library-genres.<your-subdomain>.workers.dev`. Open `/configure` on that address to set up the addon.
+
+On the free plan, each request may make only 50 outgoing fetches. The addon therefore looks up genres in batches of up to about 40 titles per request. The settings page's **Scan my library** button keeps going until every title is done, so scan before installing. Titles added later are looked up a batch at a time when Stremio loads your rows.
+
+To see live logs, run `npx wrangler tail`.
+
+## Run it locally
 
 ```bash
 npm start
 ```
 
-Then open http://127.0.0.1:7000/configure.
+Then open http://127.0.0.1:7002/configure. This only works for Stremio on the same computer, because Stremio only allows plain `http://` for local addresses.
+
+## Set it up
 
 1. Paste your auth key. The page explains how to get it: sign in at web.stremio.com, open the browser console, and run `JSON.parse(localStorage.getItem("profile")).auth.key`.
-2. Click **Scan my library**. This finds the genres you actually have and picks your 12 biggest. The first scan of a large library can take up to a minute.
+2. Click **Scan my library**. This finds the genres you actually have and picks your 12 biggest.
 3. Choose your rows, the sort order and an optional prefix.
-4. Copy the URL. In Stremio, go to **Add-ons**, paste the URL into the search box and install.
+4. Click **Install**, or copy the URL and paste it into the search box on Stremio's **Add-ons** page.
 
 To change settings later, open the addon in Stremio and click **Configure**, then install the new URL.
 
-**Tip:** Stremio shows rows in addon order. To get these rows near the top of the Board, reorder your addons (for example with the Stremio Addon Manager).
+**Tip:** Stremio shows rows in addon order. To move these rows (or the My Library catalog) up, use the **Addon order** tab.
 
-## Using it on other devices (TV, phone)
+Addons can't change Stremio's own Library tab. Your genres show up on the Board and in Discover (choose **My Library**, then pick a genre).
 
-The server listens on `127.0.0.1`, so it only works for Stremio on the same computer. Other devices need it hosted somewhere they can reach over **HTTPS**, because Stremio only allows plain `http://` for localhost. Some options:
+## Adding a module
 
-- Run it on a home server and expose it with a Cloudflare Tunnel or Tailscale Funnel.
-- Deploy it to any Node host (Render, Railway, Fly.io, and so on) with `HOST=0.0.0.0`.
+A module is a file in `src/modules/` that exports any of the following:
 
-On a public host the `data/` cache is optional. It just makes cold starts faster.
+| Export | What it's for |
+|---|---|
+| `id` | Short name. Its settings and settings-page data are stored under this key. |
+| `parseConfig(raw)` | Reads its settings from the config in the install URL. |
+| `catalogs(cfg)` | Catalogs it adds to the manifest. |
+| `ownsCatalog(id)`, `getCatalog(cfg, type, id, extra)` | Serves those catalogs. |
+| `routes` | `{ 'POST /api/...': (body, { origin }) => result }` for its part of the settings page. `body.authKey` is always present. |
+| `boot` | Data its part of the settings page needs. |
+
+List it in `MODULES` in [src/bundle.js](src/bundle.js), then add a tab for it in [public/configure.html](public/configure.html). See [src/modules/genres.js](src/modules/genres.js) for a module that adds catalogs, and [src/modules/addon-order.js](src/modules/addon-order.js) for one that only uses the settings page.
 
 ## Privacy
 
-Your auth key is stored **in the addon URL**. Anyone with that URL can read your library, so don't share it. If you host the addon publicly, the host's logs will also see URLs. If the key leaks, log out of Stremio everywhere to revoke it, then get a new one.
+Your auth key is stored **in the addon URL**. Anyone with that URL can read your library, so don't share it. The addon's request logs hide that part of the URL. If the key leaks, log out of Stremio everywhere to revoke it, then get a new one.
 
-## Settings
+## Settings (local Node server)
 
 | Env var | Default | |
 |---|---|---|
-| `PORT` | `7000` | |
+| `PORT` | `7002` | 7000 is avoided because macOS AirPlay uses it |
 | `HOST` | `127.0.0.1` | Use `0.0.0.0` to serve other devices |
 | `META_CACHE_FILE` | `data/meta-cache.json` | Genre cache |
 
@@ -54,6 +94,7 @@ Your auth key is stored **in the addon URL**. Anyone with that URL can read your
 
 ```bash
 npm test
+npm run test:worker
 ```
 
-This runs the addon against a fake library, using the real Cinemeta for genres.
+These run the addon against a fake Stremio account (library and addon list), using the real Cinemeta for genres. They also check that the addon order tool refuses saves that would add, remove or overwrite addons. `test:worker` runs the Cloudflare version under `wrangler dev` with a local D1 database, and checks that large libraries are looked up in batches.
