@@ -17,6 +17,7 @@ export default {
         // Lookups can't continue after we respond, so wait for this request's batch to finish.
         catalogWaitMs: Infinity,
         metaStore: env.DB ? d1Store(env.DB) : null,
+        accessCode: env.ACCESS_CODE || null, // set with: npx wrangler secret put ACCESS_CODE
         ...(env.STREMIO_API && { stremioApi: env.STREMIO_API }), // tests only
       });
       app = createApp({ configureHtml });

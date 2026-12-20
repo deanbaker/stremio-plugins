@@ -9,6 +9,7 @@
 
 import { baseManifest, buildManifest, decodeConfig, getCatalog, routes, boot } from './bundle.js';
 import { AuthError, HttpError } from './errors.js';
+import { accessAllowed, accessRequired } from './access.js';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -29,8 +30,11 @@ function html(body) {
 // The config segment holds the auth key: never log it.
 const redact = (p) => p.replace(/^\/[A-Za-z0-9_-]{20,}(?=\/)/, '/<config>');
 
+const ACCESS_DENIED = 'This toolbox needs an access code. Enter it on the settings page, then reinstall.';
+
 export function createApp({ configureHtml }) {
-  const page = configureHtml.replace('/*__BOOT__*/null', JSON.stringify(boot));
+  const page = configureHtml.replace('/*__BOOT__*/null',
+    JSON.stringify({ ...boot, access: { required: accessRequired() } }));
 
   async function route(request, p) {
     let m;
@@ -45,6 +49,7 @@ export function createApp({ configureHtml }) {
     const handler = routes.get(`${request.method} ${p}`);
     if (handler) {
       const body = await request.json().catch(() => ({}));
+      if (!accessAllowed(body.accessCode)) return json({ error: 'Wrong or missing access code.' }, 403);
       if (!body.authKey) return json({ error: 'authKey is required' }, 400);
       body.authKey = String(body.authKey).trim();
       return json(await handler(body, { origin: new URL(request.url).origin }));
@@ -53,6 +58,7 @@ export function createApp({ configureHtml }) {
     if ((m = p.match(/^\/([^/]+)\/manifest\.json$/))) {
       const cfg = decodeConfig(m[1]);
       if (!cfg) return json({ error: 'Invalid config in URL — reconfigure the addon.' }, 400);
+      if (!accessAllowed(cfg.accessCode)) return json({ error: ACCESS_DENIED }, 403);
       return json(buildManifest(cfg), 200, { 'cache-control': 'no-cache' });
     }
 
@@ -60,6 +66,7 @@ export function createApp({ configureHtml }) {
       const [, cfgStr, type, id, extraStr] = m;
       const cfg = decodeConfig(cfgStr);
       if (!cfg) return json({ metas: [] }, 400);
+      if (!accessAllowed(cfg.accessCode)) return json({ metas: [], error: ACCESS_DENIED }, 403);
       const extra = extraStr ? Object.fromEntries(new URLSearchParams(extraStr)) : {};
       const { metas, partial } = await getCatalog(cfg, type, id, extra);
       // While genres are still being looked up, ask Stremio to come back soon.

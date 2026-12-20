@@ -43,7 +43,7 @@ export function decodeConfig(str) {
     return null;
   }
   if (!raw || typeof raw.k !== 'string' || !raw.k) return null;
-  const cfg = { authKey: raw.k };
+  const cfg = { authKey: raw.k, accessCode: typeof raw.c === 'string' ? raw.c : null };
   for (const m of MODULES) if (m.parseConfig) cfg[m.id] = m.parseConfig(raw);
   return cfg;
 }

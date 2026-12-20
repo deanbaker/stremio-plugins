@@ -7,10 +7,9 @@ import { runtime } from './runtime.js';
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 const CONCURRENCY = 8;
 const MISS_RETRY_MS = 24 * 60 * 60 * 1000; // retry titles Cinemeta didn't know after a day
-const RELOAD_MS = 5000; // how stale our in-memory copy may be before re-reading the store
+const MAX_IN_MEMORY = 20000; // titles kept in memory before starting afresh (the store keeps them all)
 
-let store = {};
-let loadedAt = 0;
+let store = new Map();
 const inflight = new Map(); // only used when runtime.shareInflight
 
 const key = (type, id) => `${type}:${id}`;
@@ -27,13 +26,19 @@ const lookupable = (id) => /^tt\d+$/.test(id);
 
 export function cachedMeta(type, id) {
   if (!lookupable(id)) return NO_GENRES;
-  return fresh(store[key(type, id)]);
+  return fresh(store.get(key(type, id)));
 }
 
-async function reload() {
-  if (!runtime.metaStore) return;
-  store = { ...store, ...(await runtime.metaStore.load()) };
-  loadedAt = Date.now();
+function remember(k, meta) {
+  if (store.size >= MAX_IN_MEMORY && !store.has(k)) store = new Map();
+  store.set(k, meta);
+}
+
+// Pulls just these titles from the persistent store into memory.
+async function loadFromStore(keys) {
+  if (!runtime.metaStore || !keys.length) return;
+  const found = await runtime.metaStore.load(keys);
+  for (const [k, meta] of Object.entries(found)) remember(k, meta);
 }
 
 // `budget.left` counts outgoing fetches this request may still make (redirects included).
@@ -92,7 +97,10 @@ async function lookUp(missing) {
       }
     }
     const meta = await p;
-    if (meta) found[k] = store[k] = meta;
+    if (meta) {
+      found[k] = meta;
+      remember(k, meta);
+    }
   });
   if (Object.keys(found).length && runtime.metaStore) {
     await runtime.metaStore.save(found).catch((e) => console.error('saving genre cache failed:', e));
@@ -103,10 +111,10 @@ async function lookUp(missing) {
 // Waits at most `timeoutMs`; under Node, lookups carry on in the background after that.
 // Returns each item with its meta (or null) and how many are still unknown.
 export async function enrich(items, { timeoutMs = runtime.catalogWaitMs } = {}) {
-  if (!loadedAt) await reload();
   let missing = items.filter((i) => !cachedMeta(i.type, i._id));
-  if (missing.length && Date.now() - loadedAt > RELOAD_MS) {
-    await reload(); // another server instance may have looked these up already
+  if (missing.length) {
+    // Another server instance (or an earlier run) may have looked these up already.
+    await loadFromStore(missing.map((i) => key(i.type, i._id)));
     missing = missing.filter((i) => !cachedMeta(i.type, i._id));
   }
 

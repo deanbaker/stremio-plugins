@@ -30,11 +30,14 @@ for (let i = 0; i < FILLER; i++) {
 // The account's installed addons (filled in once we know the server's address).
 let COLLECTION = [];
 let setCalls = 0;
+let stubCalls = 0; // every request that reached the fake Stremio API
+const CODE = 'test-code'; // the access code the server under test requires
 
 const stub = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
+    stubCalls++;
     const data = JSON.parse(body || '{}');
     res.setHeader('content-type', 'application/json');
     if (data.authKey !== 'good-key') return res.end(JSON.stringify({ error: { code: 1, message: 'Session does not exist' } }));
@@ -54,21 +57,39 @@ const stubUrl = `http://127.0.0.1:${stub.address().port}/api`;
 
 const PORT = WORKER ? 8799 : 7123;
 const tmp = path.join(os.tmpdir(), `lbg-test-${process.pid}`);
-const proc = WORKER
-  ? spawn('npx', ['wrangler', 'dev', '--port', PORT, '--ip', '127.0.0.1', '--persist-to', tmp,
-      '--var', `STREMIO_API:${stubUrl}`], { stdio: ['ignore', 'ignore', 'inherit'], detached: true })
-  : spawn(process.execPath, ['server.js'], {
-      env: { ...process.env, PORT, STREMIO_API: stubUrl, META_CACHE_FILE: `${tmp}.json` },
-      stdio: ['ignore', 'ignore', 'inherit'],
-    });
 const base = `http://127.0.0.1:${PORT}`;
-for (let i = 0; ; i++) {
-  try { await fetch(base + '/manifest.json'); break; } catch {}
-  if (i > 120) throw new Error('server did not start');
-  await new Promise((r) => setTimeout(r, 500));
+
+async function startServer() {
+  const child = WORKER
+    ? spawn('npx', ['wrangler', 'dev', '--port', PORT, '--ip', '127.0.0.1', '--persist-to', tmp,
+        '--var', `STREMIO_API:${stubUrl}`, '--var', `ACCESS_CODE:${CODE}`], { stdio: ['ignore', 'ignore', 'inherit'], detached: true })
+    : spawn(process.execPath, ['server.js'], {
+        env: { ...process.env, PORT, STREMIO_API: stubUrl, ACCESS_CODE: CODE, META_CACHE_FILE: `${tmp}.json` },
+        stdio: ['ignore', 'ignore', 'inherit'],
+      });
+  for (let i = 0; ; i++) {
+    try { await fetch(base + '/manifest.json'); break; } catch {}
+    if (i > 120) throw new Error('server did not start');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return child;
 }
+
+async function stopServer(child) {
+  if (WORKER) process.kill(-child.pid); else child.kill();
+  await new Promise((r) => child.once('exit', r));
+  // Wait until the port is free again.
+  for (let i = 0; i < 60; i++) {
+    try { await fetch(base + '/manifest.json'); } catch { return; }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+let proc = await startServer();
 const get = async (p) => (await fetch(base + p)).json();
-const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+// Configs and API bodies carry the access code unless a test says otherwise.
+const enc = (o) => Buffer.from(JSON.stringify('c' in o ? o : { c: CODE, ...o })).toString('base64url');
+const withCode = (b) => JSON.stringify('accessCode' in b ? b : { accessCode: CODE, ...b });
 
 try {
   // Unconfigured manifest asks for configuration
@@ -77,7 +98,7 @@ try {
 
   // Scan
   const scanOnce = async () =>
-    (await fetch(base + '/api/scan', { method: 'POST', body: JSON.stringify({ authKey: 'good-key' }) })).json();
+    (await fetch(base + '/api/scan', { method: 'POST', body: withCode({ authKey: 'good-key' }) })).json();
   let scan = await scanOnce();
   let rounds = 1;
   if (WORKER) assert.ok(scan.pending > 0, 'first Worker scan should stop after one batch');
@@ -88,7 +109,7 @@ try {
   assert.equal(scan.other, FILLER);
   assert.ok(scan.genres.find((g) => g.name === 'Sci-Fi')?.count >= 2);
 
-  const bad = await fetch(base + '/api/scan', { method: 'POST', body: JSON.stringify({ authKey: 'nope' }) });
+  const bad = await fetch(base + '/api/scan', { method: 'POST', body: withCode({ authKey: 'nope' }) });
   assert.equal(bad.status, 401);
 
   // Configured manifest
@@ -126,6 +147,25 @@ try {
   // Configure page renders with boot data
   const html = await (await fetch(`${base}/${cfg}/configure`)).text();
   assert.ok(html.includes('"Sci-Fi"') && !html.includes('__BOOT__'));
+  assert.ok(html.includes('"access":{"required":true}'), 'settings page should ask for the access code');
+
+  // ---- Access code: refused before anything reaches Stremio ----
+  const before = stubCalls;
+  const status = async (p, init) => (await fetch(base + p, init)).status;
+  const noCode = enc({ k: 'good-key', c: undefined });
+  const wrongCode = enc({ k: 'good-key', c: 'nope' });
+  for (const c of [noCode, wrongCode]) {
+    assert.equal(await status(`/${c}/manifest.json`), 403);
+    assert.equal(await status(`/${c}/catalog/movie/lbg.sci-fi.json`), 403);
+  }
+  for (const accessCode of [undefined, 'nope', 'test-cod', 'test-code!']) {
+    for (const p of ['/api/scan', '/api/addons', '/api/addons/order']) {
+      assert.equal(await status(p, { method: 'POST', body: JSON.stringify({ authKey: 'good-key', accessCode, order: [] }) }), 403, `${p} with ${accessCode}`);
+    }
+  }
+  assert.equal(stubCalls, before, 'refused requests must not reach Stremio');
+  assert.equal(await status('/manifest.json'), 200); // the bare manifest and settings page stay public
+  console.log('access code: refused 16 requests without the right code, none reached Stremio');
 
   // ---- Addon order module ----
   const addon = (url, name, extra = {}) => ({
@@ -140,7 +180,7 @@ try {
   ];
   const original = structuredClone(COLLECTION);
   const post = async (p, body) => {
-    const r = await fetch(base + p, { method: 'POST', body: JSON.stringify(body) });
+    const r = await fetch(base + p, { method: 'POST', body: withCode(body) });
     return { status: r.status, body: await r.json() };
   };
 
@@ -178,8 +218,19 @@ try {
   assert.deepEqual(COLLECTION, original);
   console.log('addon order: refused 4 bad saves, reordered, undid');
 
+  // ---- Genre cache survives a restart and is read back per title ----
+  // After a restart nothing is in memory. If the store didn't return the cached titles,
+  // the Worker (45 fetches per request) couldn't finish all 51 in a single scan.
+  await stopServer(proc);
+  proc = await startServer();
+  const after = await scanOnce();
+  assert.equal(after.total, 6 + FILLER);
+  assert.equal(after.pending, 0, 'cached genres should come back from the store after a restart');
+  assert.ok(after.genres.find((g) => g.name === 'Sci-Fi')?.count >= 2);
+  console.log('genre cache: read back from the store after a restart');
+
   console.log('\nAll checks passed.');
 } finally {
-  if (WORKER) process.kill(-proc.pid); else proc.kill();
+  await stopServer(proc).catch(() => {});
   stub.close();
 }

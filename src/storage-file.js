@@ -12,8 +12,8 @@ export function fileStore(file) {
   }
   let timer = null;
   return {
-    async load() {
-      return data;
+    async load(keys) {
+      return Object.fromEntries(keys.filter((k) => k in data).map((k) => [k, data[k]]));
     },
     async save(entries) {
       Object.assign(data, entries);

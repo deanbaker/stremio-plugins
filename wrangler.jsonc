@@ -7,5 +7,11 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "stremio-library-genres" }
   ],
-  "observability": { "enabled": true }
+  // Keep the addon's own log lines (which hide the auth key), but not Cloudflare's
+  // automatic per-request logs and traces: those record the full URL, auth key included.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false }
+  }
 }

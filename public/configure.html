@@ -87,6 +87,11 @@
       <input class="grow" id="authKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your auth key">
       <button class="ghost" id="showKey" type="button">Show</button>
     </div>
+    <div id="accessBox" hidden style="margin-top:14px">
+      <label class="field" for="accessCode">Access code</label>
+      <input id="accessCode" type="password" autocomplete="off" spellcheck="false" placeholder="The code the owner of this toolbox gave you">
+      <p class="hint">This copy of the toolbox is private. Without the right code it won’t do anything.</p>
+    </div>
     <details>
       <summary>How do I find my auth key?</summary>
       <ol>
@@ -188,6 +193,9 @@ const b64url = {
 
 // State: ordered genre list, selected set, counts from the last scan.
 const G = BOOT.genres; // Library by Genre module's data
+const needsCode = !!BOOT.access?.required;
+$('accessBox').hidden = !needsCode;
+const accessCode = () => (needsCode ? $('accessCode').value.trim() : undefined);
 let order = [...G.genres];
 let selected = new Set(G.defaults);
 let counts = null;
@@ -198,6 +206,7 @@ if (seg.length === 2 && seg[1] === 'configure') {
   try {
     const c = b64url.dec(seg[0]);
     $('authKey').value = c.k || '';
+    $('accessCode').value = c.c || '';
     if (Array.isArray(c.g)) {
       selected = new Set(c.g);
       order = [...c.g, ...order.filter((g) => !selected.has(g))];
@@ -243,17 +252,19 @@ function types() {
 
 function update() {
   const k = $('authKey').value.trim();
-  const ready = k && types().length && (selected.size || $('browse').checked || $('other').checked);
+  const ready = k && (!needsCode || accessCode()) && types().length &&
+    (selected.size || $('browse').checked || $('other').checked);
   if (!ready) {
     $('installUrl').value = '';
     $('copy').disabled = true;
     $('install').setAttribute('aria-disabled', 'true');
     $('install').href = '#';
-    $('installHint').textContent = !k ? 'Add your auth key in step 1.' : 'Pick at least one type and one row.';
+    $('installHint').textContent = !k ? 'Add your auth key at the top.'
+      : needsCode && !accessCode() ? 'Add the access code at the top.' : 'Pick at least one type and one row.';
     return;
   }
   const cfg = { k, t: types(), g: order.filter((g) => selected.has(g)), s: $('sort').value,
-    p: $('prefix').value, a: $('browse').checked, o: $('other').checked };
+    p: $('prefix').value, a: $('browse').checked, o: $('other').checked, ...(needsCode && { c: accessCode() }) };
   const url = `${location.origin}/${b64url.enc(cfg)}/manifest.json`;
   $('installUrl').value = url;
   $('copy').disabled = false;
@@ -269,7 +280,7 @@ document.querySelectorAll('[data-type]').forEach((b) => b.onclick = () => {
   b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
   update();
 });
-['authKey', 'prefix'].forEach((id) => $(id).addEventListener('input', update));
+['authKey', 'accessCode', 'prefix'].forEach((id) => $(id).addEventListener('input', update));
 ['sort', 'browse', 'other'].forEach((id) => $(id).addEventListener('change', update));
 $('selAll').onclick = () => { selected = new Set(order); renderGenres(); update(); };
 $('selNone').onclick = () => { selected.clear(); renderGenres(); update(); };
@@ -299,7 +310,7 @@ $('scan').onclick = async () => {
     let data, lastPending = Infinity;
     for (let round = 0; round < 200; round++) {
       const res = await fetch('/api/scan', { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ authKey, types: ['movie', 'series'] }) });
+        body: JSON.stringify({ authKey, accessCode: accessCode(), types: ['movie', 'series'] }) });
       data = await res.json();
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
       if (!data.pending || data.pending >= lastPending) break;
@@ -345,7 +356,7 @@ async function api(path, body) {
   const authKey = $('authKey').value.trim();
   if (!authKey) throw new Error('Paste your auth key at the top first.');
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ authKey, ...body }) });
+    body: JSON.stringify({ authKey, accessCode: accessCode(), ...body }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
   return data;

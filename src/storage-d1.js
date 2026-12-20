@@ -1,6 +1,15 @@
 // Genre cache kept in a Cloudflare D1 table, shared by every Worker instance.
+// Reads fetch only the titles asked for (by primary key), so rows read per request
+// stay in line with one user's library, not with everything ever cached.
 
 const SCHEMA = 'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)';
+const MAX_PARAMS = 100; // D1's limit on bound parameters per query
+
+function chunks(arr, size) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
 
 export function d1Store(db) {
   let ready = null;
@@ -10,14 +19,18 @@ export function d1Store(db) {
   }));
 
   return {
-    async load() {
+    async load(keys) {
+      if (!keys.length) return {};
       await init();
-      const { results } = await db.prepare('SELECT k, v FROM meta').all();
+      const stmts = chunks(keys, MAX_PARAMS).map((part) =>
+        db.prepare(`SELECT k, v FROM meta WHERE k IN (${part.map(() => '?').join(',')})`).bind(...part));
       const out = {};
-      for (const row of results) {
-        try {
-          out[row.k] = JSON.parse(row.v);
-        } catch { /* skip a bad row */ }
+      for (const { results } of await db.batch(stmts)) {
+        for (const row of results) {
+          try {
+            out[row.k] = JSON.parse(row.v);
+          } catch { /* skip a bad row */ }
+        }
       }
       return out;
     },

@@ -42,6 +42,20 @@ On the free plan, each request may make only 50 outgoing fetches. The addon ther
 
 To see live logs, run `npx wrangler tail`.
 
+### Keep your copy private (access code)
+
+Anyone who finds your Worker's address could use it, and every request counts toward the free plan's daily limits. Set an access code so only people you give it to can:
+
+```bash
+npx wrangler secret put ACCESS_CODE
+```
+
+Wrangler asks for the code, so it never appears in your shell history. The settings page then shows an **Access code** box, and the code is saved in your install URL. Requests without it are refused before they reach Stremio, Cinemeta or the database. After setting or changing the code, reinstall the addon from the settings page. To remove it, run `npx wrangler secret delete ACCESS_CODE`.
+
+Refused requests still count toward the 100,000 requests a day, but they cost almost nothing to handle. On the free plan, going over a limit never costs money. The addon just stops working until midnight UTC.
+
+If other people want to use the toolbox, they can deploy their own copy to their own free Cloudflare account. Their use then never counts against yours.
+
 ## Run it locally
 
 ```bash
@@ -80,7 +94,9 @@ List it in `MODULES` in [src/bundle.js](src/bundle.js), then add a tab for it in
 
 ## Privacy
 
-Your auth key is stored **in the addon URL**. Anyone with that URL can read your library, so don't share it. The addon's request logs hide that part of the URL. If the key leaks, log out of Stremio everywhere to revoke it, then get a new one.
+Your auth key is stored **in the addon URL**. Anyone with that URL can read your library, so don't share it. If the key leaks, log out of Stremio everywhere to revoke it, then get a new one.
+
+The addon's own log lines hide that part of the URL. On Cloudflare, the automatic per-request logs and traces, which would record the full URL, are turned off in `wrangler.jsonc`.
 
 ## Settings (local Node server)
 
@@ -89,6 +105,7 @@ Your auth key is stored **in the addon URL**. Anyone with that URL can read your
 | `PORT` | `7002` | 7000 is avoided because macOS AirPlay uses it |
 | `HOST` | `127.0.0.1` | Use `0.0.0.0` to serve other devices |
 | `META_CACHE_FILE` | `data/meta-cache.json` | Genre cache |
+| `ACCESS_CODE` | none | If set, requests must carry this code |
 
 ## Test
 

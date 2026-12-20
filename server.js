@@ -15,6 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 configureRuntime({
   metaStore: fileStore(process.env.META_CACHE_FILE || path.join(here, 'data/meta-cache.json')),
+  accessCode: process.env.ACCESS_CODE || null,
   ...(process.env.STREMIO_API && { stremioApi: process.env.STREMIO_API }),
 });
 
