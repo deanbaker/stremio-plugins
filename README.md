@@ -1,6 +1,8 @@
-# Library Toolbox: a bundle of Stremio tools
+# stremio-plugins
 
-One addon, one install link, several tools:
+Stremio addons served from one small server (Node, or a free Cloudflare Worker): **Library Toolbox**, a bundle of library tools with one install link, and **Recommendations**, a separate addon that can sit at the top of your addon list.
+
+## Library Toolbox
 
 - **Library by Genre** shows your Stremio library as genre rows on the Board, the same way the home screen groups popular titles. For example: "Sci-Fi – Movie", "Comedy – Series", "Horror – Movie".
 - **Smart rows** builds rows from your library and what you've watched: Not watched yet, Top rated (not watched yet), Today's picks, Recently added, Worth a rewatch, and a By decade browser in Discover.

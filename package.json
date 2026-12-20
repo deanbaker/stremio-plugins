@@ -1,5 +1,5 @@
 {
-  "name": "stremio-library-genres",
+  "name": "stremio-plugins",
   "version": "1.0.0",
   "description": "Stremio addon that shows your library grouped into genre rows on the Board. Runs on Node or Cloudflare Workers.",
   "type": "module",
